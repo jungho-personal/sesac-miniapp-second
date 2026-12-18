@@ -30,6 +30,7 @@ def _lifespan(settings: Settings | None):
         from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
         from app.graph.build import build_graph
+        from app.graph.web_agent import make_web_fn
 
         s = settings or get_settings()
         app.state.settings = s
@@ -38,7 +39,8 @@ def _lifespan(settings: Settings | None):
         try:
             checkpointer = AsyncPostgresSaver(pool)  # 표는 별도 명령으로 만든다
             app.state.pool = pool
-            app.state.graph = build_graph(get_models(), s, pool, checkpointer)
+            models = get_models()
+            app.state.graph = build_graph(models, s, pool, checkpointer, web_fn=make_web_fn(pool, models, s))
             yield
         finally:
             await pool.close()

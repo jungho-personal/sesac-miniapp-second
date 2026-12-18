@@ -20,7 +20,7 @@ def doc(i, page=None):
 
 
 def make(classify, grounds=({"grounded": True, "reason": "ok"},), texts=("답입니다 [근거 1]. 또 [근거 2].",),
-         similarity=0.8, cited=(1, 2), day_docs=()):
+         similarity=0.8, cited=(1, 2), day_docs=(), web_fn=None):
     calls = {"retrieve": 0}
     decision = FakeModel(structured={"Classification": [classify] if not isinstance(classify, list) else classify,
                                      "GroundCheck": list(grounds)}, texts=["안녕하세요. 복습 질문을 해 보세요."])
@@ -35,7 +35,7 @@ def make(classify, grounds=({"grounded": True, "reason": "ok"},), texts=("답입
         return list(day_docs)
 
     graph = build_graph(Models(answer=answer, decision=decision), SETTINGS, FakePool(), InMemorySaver(),
-                        retrieve_fn=retrieve_fn, fetch_day_fn=fetch_day_fn)
+                        retrieve_fn=retrieve_fn, fetch_day_fn=fetch_day_fn, web_fn=web_fn)
     return graph, decision, answer, calls
 
 
@@ -120,3 +120,74 @@ async def test_stream_answer_event_order():
     assert kinds[0] == "route" and kinds[-1] == "final" and "token" in kinds
     assert "".join(e["text"] for e in events if e["type"] == "token").startswith("답입니다")
     assert events[-1]["cited"] and events[-1]["route"] == "lecture_qa"
+
+
+# ---------- 웹 보완 ----------
+
+from app.graph.web_agent import WEB_NOTICE, WebAnswer  # noqa: E402
+
+SOURCES = [{"title": "지어낸 문서", "url": "https://example.com/a"}]
+
+
+def web_ok(calls=None):
+    async def web_fn(question):
+        if calls is not None:
+            calls.append(question)
+        return WebAnswer(text="웹에서 찾은 답입니다.", sources=SOURCES)
+    return web_fn
+
+
+async def test_low_similarity_goes_to_web():
+    asked = []
+    graph, _, answer, _ = make(QA, similarity=0.1, web_fn=web_ok(asked))
+    out = await run(graph, "강의에 없는 것")
+    assert out["route"] == "web" and asked == ["다시 쓴 질문"] and answer.count("text") == 0
+    assert out["answer"] == WEB_NOTICE + "\n\n웹에서 찾은 답입니다."
+    assert out["web_sources"] == SOURCES and out["cited"] == []
+
+
+async def test_web_node_without_sources_gives_fixed_sentence():
+    async def web_fn(question):
+        return WebAnswer(text="출처 없는 답", sources=[])
+
+    graph, _, _, _ = make(QA, similarity=0.1, web_fn=web_fn)
+    out = await run(graph, "강의에 없는 것")
+    assert out["answer"] == NO_EVIDENCE and out["web_sources"] == []
+
+
+async def test_web_node_failure_gives_fixed_sentence():
+    async def web_fn(question):
+        raise RuntimeError("검색 실패")
+
+    graph, _, _, _ = make(QA, similarity=0.1, web_fn=web_fn)
+    out = await run(graph, "강의에 없는 것")
+    assert out["answer"] == NO_EVIDENCE and out["route"] == "web"
+
+
+async def test_no_evidence_answer_falls_back_to_web():
+    """검색 점수는 넘었지만 답 모델이 근거가 없다고 하면 웹으로 넘어간다."""
+    graph, _, _, _ = make(QA, texts=(NO_EVIDENCE,), web_fn=web_ok())
+    out = await run(graph, "비슷해 보이지만 강의에 없는 것")
+    assert out["route"] == "web" and out["answer"].startswith(WEB_NOTICE)
+    assert out["web_sources"] == SOURCES and out["cited"] == []
+
+
+async def test_day_summary_never_goes_to_web():
+    asked = []
+    graph, _, _, _ = make({"route": "day_summary", "day": 99, "query": "99일차"}, web_fn=web_ok(asked))
+    out = await run(graph, "99일차 뭐 배웠지")
+    assert asked == [] and "99일차 강의자료가 없습니다." in out["answer"]
+
+
+async def test_stream_web_answer_events():
+    graph, _, _, _ = make(QA, texts=(NO_EVIDENCE,), web_fn=web_ok())
+    events = [e async for e in stream_answer(graph, "t-web", "강의에 없는 것")]
+    final = events[-1]
+    assert final["type"] == "final" and final["route"] == "web" and final["web"] == SOURCES
+    shown = ""
+    for e in events:
+        if e["type"] == "reset":
+            shown = ""
+        elif e["type"] == "token":
+            shown += e["text"]
+    assert shown == final["answer"]  # 화면에 남는 글이 최종 답과 같다

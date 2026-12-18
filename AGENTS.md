@@ -49,7 +49,6 @@
 - 설계나 계획과 다르게 정한 것은 설계 문서에 반영한다
 
 ## 현재 상태 (2026-12-18)
-- 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈
-- 확인 못 한 것: 실제 GitHub 로그인 (GitHub OAuth 앱 등록과 `.env` 의 `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` 이 필요하다)
-- 남은 것(계획의 Task 번호): 12 웹 보완 검색 에이전트 → 13 골든셋 평가 → 배포 전 검토 → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
-- 알려진 점: 강의 밖 질문은 지금 "근거를 찾을 수 없다"로 끝난다(웹 보완은 Task 12). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다
+- 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색
+- 남은 것(계획의 Task 번호): 13 골든셋 평가 → 배포 전 검토 → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
+- 알려진 점: 웹 검색 도구는 기본 버전(`web_search_20250305`)을 쓴다(최신 버전은 느리고 출처가 붙지 않았다). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다(허용 목록에는 없다)

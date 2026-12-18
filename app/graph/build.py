@@ -5,7 +5,8 @@ START → classify ┬ day_summary ─(자료 있음)→ answer
                  │        └(부족)→ web ──────────────┐
                  └ short_reply ──────────────────────┤
         answer → ground_check ─(통과)→ finalize → END
-                      └(실패, 1회까지)→ answer
+                      ├(실패, 1회까지)→ answer
+                      └(강의 질문인데 근거로 답하지 못함)→ web
 """
 
 from typing import AsyncIterator
@@ -14,6 +15,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import make_nodes
+from app.rag.prompts import NO_EVIDENCE
 from app.graph.state import GraphState
 from app.rag.search import fetch_day, retrieve
 
@@ -44,10 +46,17 @@ def build_graph(models, settings, pool, checkpointer, retrieve_fn=None, fetch_da
         {"answer": "answer", "web": "web"},
     )
     g.add_edge("answer", "ground_check")
+    def after_check(s) -> str:
+        retried_out = not s.get("grounded") and s.get("retry_count", 0) > MAX_RETRY
+        if not s.get("grounded") and not retried_out:
+            return "answer"
+        # 강의 질문인데 근거로 답하지 못했으면(근거 없음, 또는 다시 써도 근거를 벗어남) 웹으로 넘긴다
+        if s.get("route") == "lecture_qa" and (retried_out or s.get("answer") == NO_EVIDENCE):
+            return "web"
+        return "finalize"
+
     g.add_conditional_edges(
-        "ground_check",
-        lambda s: "finalize" if s.get("grounded") or s.get("retry_count", 0) > MAX_RETRY else "answer",
-        {"finalize": "finalize", "answer": "answer"},
+        "ground_check", after_check, {"finalize": "finalize", "answer": "answer", "web": "web"}
     )
     g.add_edge("web", "finalize")
     g.add_edge("short_reply", "finalize")

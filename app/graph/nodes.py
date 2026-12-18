@@ -1,5 +1,6 @@
 """그래프의 노드. 노드 하나는 일 하나를 맡고, 바꿀 값만 돌려준다."""
 
+import logging
 import re
 from typing import Literal
 
@@ -7,6 +8,7 @@ from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 from app.graph.state import GraphState
+from app.graph.web_agent import WEB_NOTICE
 from app.rag.prompts import (
     ANSWER_SYSTEM,
     CLASSIFY_SYSTEM,
@@ -17,6 +19,8 @@ from app.rag.prompts import (
     SUMMARY_SYSTEM,
     format_evidence,
 )
+
+log = logging.getLogger("app.graph")
 
 RECENT = 6  # 모델에 보내는 최근 메시지 수
 CONDENSE_AFTER = 12  # 메시지가 이보다 많아지면 앞부분을 요약한다
@@ -108,9 +112,17 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
                 "top_similarity": r.top_similarity}
 
     async def web(state: GraphState) -> dict:
+        nothing = {"route": "web", "answer": NO_EVIDENCE, "grounded": True, "documents": [], "web_sources": []}
         if web_fn is None:
-            return {"route": "web", "answer": NO_EVIDENCE, "grounded": True}
-        return {"route": "web", **await web_fn(state["query"])}
+            return nothing
+        try:
+            found = await web_fn(state["query"])
+        except Exception as e:  # 검색 실패, 시간 초과, 반복 한도 초과
+            log.error("웹 보완 실패: %s", type(e).__name__)
+            return nothing
+        if not found.text.strip() or not found.sources:
+            return nothing  # 출처가 없는 답은 쓰지 않는다
+        return {**nothing, "answer": f"{WEB_NOTICE}\n\n{found.text.strip()}", "web_sources": found.sources}
 
     async def answer(state: GraphState) -> dict:
         system = SUMMARY_SYSTEM if state.get("route") == "day_summary" else ANSWER_SYSTEM
