@@ -19,8 +19,9 @@
   <!-- 로그인 후 -->
   <div id="app-view" class="app" hidden>
     <aside id="sidebar" class="sidebar">
-      <button id="new-chat" class="primary">+ 새 대화</button>
+      <div class="brand">[AI 핵심] SeSAC</div>
       <nav id="conversations" aria-label="대화 목록"></nav>
+      <button id="new-chat" class="primary">+ 새 대화</button>
       <div class="me">
         <span id="me-login"></span>
         <button id="logout" class="link">로그아웃</button>
@@ -41,9 +42,11 @@
         <div id="messages" class="messages" aria-live="polite"></div>
         <div id="quiz-area"></div>
         <form id="ask-form" class="ask">
-          <textarea id="question" rows="1" maxlength="2000"
-                    placeholder="예: 10일차에 배운 내용 뭐였지?" aria-label="질문"></textarea>
-          <button id="send" class="primary" type="submit">보내기</button>
+          <div class="ask-inner">
+            <textarea id="question" rows="1" maxlength="2000"
+                      placeholder="예: 10일차에 배운 내용 뭐였지?" aria-label="질문"></textarea>
+            <button id="send" class="primary" type="submit">보내기</button>
+          </div>
         </form>
       </div>
 

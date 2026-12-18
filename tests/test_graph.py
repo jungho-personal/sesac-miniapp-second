@@ -248,3 +248,19 @@ async def test_partial_answer_is_kept_when_supplement_fails():
                           web_fn=web_fn)
     out = await run(graph, "질문")
     assert out["answer"] == partial and out["route"] == "lecture_qa" and [c["n"] for c in out["cited"]] == [1]
+
+
+async def test_stream_tells_screen_when_supplement_starts():
+    """보완 단계는 오래 걸린다. 시작할 때 화면에 알려 진행 표시를 띄울 수 있게 한다."""
+    partial = "앞부분만 답합니다 [근거 1]. 나머지는 강의자료에서 찾을 수 없습니다."
+    graph, _, _, _ = make(QA, texts=(partial,), grounds=({"reason": "ok", "grounded": True, "missing": True},),
+                          web_fn=lecture_web())
+    kinds = [(e["type"], e.get("stage")) for e in [e async for e in stream_answer(graph, "t-stage", "질문")]]
+    assert ("stage", "web") in kinds and kinds.index(("stage", "web")) < kinds.index(("final", None))
+
+
+async def test_stream_hides_refusal_sentence_before_supplement():
+    """답 모델이 근거 없음이라고 하면, 그 문장을 지우고 보완 단계 진행 표시로 바꾼다."""
+    graph, _, _, _ = make(QA, texts=(NO_EVIDENCE,), web_fn=web_ok())
+    kinds = [(e["type"], e.get("stage")) for e in [e async for e in stream_answer(graph, "t-stage2", "질문")]]
+    assert ("stage", "web") in kinds and "stage" not in [k for k, _ in kinds[:1]]

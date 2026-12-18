@@ -67,3 +67,11 @@ async def test_search_lecture_tool_numbers_new_pages_after_known_ones():
     out = await tool.ainvoke({"query": "아무거나"})
     assert "[근거 1]" in out and "[근거 2]" in out and "[근거 3]" not in out
     assert [(d["n"], d["chunk_id"]) for d in known] == [(1, 1), (2, 5)]
+
+
+def test_drop_cut_line_removes_unfinished_last_line():
+    from app.graph.web_agent import drop_cut_line
+
+    assert drop_cut_line("첫 문단입니다.\n- **가**: 설명입니다.\n- **나**:") == "첫 문단입니다.\n- **가**: 설명입니다."
+    assert drop_cut_line("끝까지 쓴 답입니다 [근거 1].") == "끝까지 쓴 답입니다 [근거 1]."
+    assert drop_cut_line("한 줄뿐인데 잘린") == "한 줄뿐인데 잘린"  # 버리면 남는 게 없을 때는 그대로 둔다

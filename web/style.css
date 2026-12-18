@@ -16,7 +16,7 @@
 html, body { height: 100%; margin: 0; }
 body {
   font-family: "Pretendard", "Noto Sans KR", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 16px; line-height: 1.65; color: var(--ink); background: var(--bg);
+  font-size: 15px; line-height: 1.7; color: var(--ink); background: var(--bg);
 }
 button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel);
   color: var(--ink); border-radius: 8px; padding: 8px 14px; }
@@ -36,10 +36,11 @@ button.icon { display: none; padding: 6px 10px; }
 
 /* 전체 틀 */
 .app { display: flex; height: 100%; }
-.sidebar { width: 260px; flex: none; display: flex; flex-direction: column; gap: 12px;
-  padding: 16px; background: var(--panel); border-right: 1px solid var(--line); }
+.sidebar { width: 240px; flex: none; display: flex; flex-direction: column; gap: 12px;
+  padding: 14px 12px; background: var(--panel); border-right: 1px solid var(--line); }
+.brand { font-size: 19px; font-weight: 700; padding: 4px 8px 8px; letter-spacing: -.01em; }
 #conversations { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
-#conversations button { text-align: left; border: 0; background: none; padding: 8px 10px;
+#conversations button { text-align: left; border: 0; background: none; padding: 8px 10px; font-size: 14px; flex: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #conversations button[aria-current="true"] { background: var(--user); font-weight: 600; }
 .me { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 14px; }
@@ -55,15 +56,41 @@ button.icon { display: none; padding: 6px 10px; }
 /* 대화 */
 .messages { flex: 1; overflow-y: auto; padding: 20px 16px; display: flex; flex-direction: column; gap: 14px; }
 .msg { max-width: 760px; width: 100%; margin: 0 auto; }
-.msg .bubble { padding: 12px 16px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user .bubble { background: var(--user); margin-left: auto; width: fit-content; max-width: 90%; }
+.msg .bubble { padding: 12px 16px; border-radius: 12px; overflow-wrap: anywhere; }
+.msg.user .bubble { white-space: pre-wrap; background: var(--user); margin-left: auto; width: fit-content; max-width: 90%; }
 .msg.assistant .bubble { background: var(--panel); border: 1px solid var(--line); }
 .msg.assistant .bubble > :first-child { margin-top: 0; }
 .msg.assistant .bubble > :last-child { margin-bottom: 0; }
 .msg.assistant .bubble p { margin: 0 0 10px; }
-.msg.assistant .bubble h3 { font-size: 16px; margin: 14px 0 6px; }
-.msg.assistant .bubble ul { margin: 0 0 10px; padding-left: 20px; }
-.msg.assistant .bubble li { margin: 3px 0; }
+.msg.assistant .bubble h3 { font-size: 16px; margin: 18px 0 6px; }
+.msg.assistant .bubble ul, .msg.assistant .bubble ol { margin: 0 0 12px; padding-left: 22px; }
+.msg.assistant .bubble li { margin: 5px 0; }
+.msg.assistant .bubble li::marker { color: var(--muted); }
+.msg.assistant .bubble strong { font-weight: 700; }
+.msg.assistant .bubble pre { margin: 0 0 12px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; overflow-x: auto; font-family: ui-monospace, Consolas, monospace; font-size: 13.5px; line-height: 1.55; }
+.cite { display: inline-block; margin-left: 3px; padding: 0 6px; font-size: 11.5px; line-height: 1.6; font-weight: 600;
+  color: var(--accent); background: var(--user); border-radius: 999px; vertical-align: 1px; white-space: nowrap; }
+
+/* 답을 만드는 동안의 표시 */
+.thinking { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.bubble > .thinking:not(:first-child) { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.thinking .dots { display: inline-flex; gap: 4px; }
+.thinking .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: bounce 1.2s infinite ease-in-out; }
+.thinking .dots i:nth-child(2) { animation-delay: .15s; }
+.thinking .dots i:nth-child(3) { animation-delay: .3s; }
+.thinking .label { background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, #b9c0ca 50%, var(--muted) 60%, var(--muted) 100%);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  animation: shimmer 2s infinite linear; }
+@keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: .35; } 40% { transform: translateY(-5px); opacity: 1; } }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.bubble.streaming > :last-child::after { content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 3px;
+  background: var(--accent); border-radius: 2px; vertical-align: text-bottom; animation: blink 1s steps(2) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .thinking .dots i, .thinking .label, .bubble.streaming > :last-child::after { animation: none; }
+  .thinking .label { color: var(--muted); background: none; }
+}
 .msg.assistant .bubble code { font-family: ui-monospace, Consolas, monospace; font-size: .92em;
   background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .msg .tag { font-size: 13px; color: var(--web); margin-bottom: 4px; }
@@ -77,9 +104,11 @@ details.sources summary { cursor: pointer; color: var(--muted); }
 .source .excerpt { color: var(--muted); white-space: pre-wrap; }
 .source.web { border-left-color: var(--web); }
 
-.ask { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); }
-.ask textarea { flex: 1; resize: none; font: inherit; padding: 10px 12px; border: 1px solid var(--line);
-  border-radius: 8px; max-height: 160px; }
+.ask { padding: 12px 16px; border-top: 1px solid var(--line); background: var(--panel); }
+.ask-inner { display: flex; gap: 8px; align-items: flex-end; max-width: 760px; margin: 0 auto; }
+.ask textarea { flex: 1; resize: none; font: inherit; padding: 10px 14px; border: 1px solid var(--line);
+  border-radius: 12px; max-height: 160px; }
+.ask textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--user); }
 
 /* 퀴즈 */
 #quiz-area { max-width: 760px; width: 100%; margin: 0 auto; padding: 0 16px; }

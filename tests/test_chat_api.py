@@ -269,3 +269,17 @@ async def test_docs_are_not_public():
         assert (await c.get("/openapi.json")).status_code == 404
         r = await c.get("/healthz")
     assert r.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_stage_event_is_forwarded():
+    store = FakeStore()
+    t = await new_thread(store)
+
+    async def graph(thread_id, question):
+        yield {"type": "route", "route": "lecture_qa"}
+        yield {"type": "stage", "stage": "web"}
+        yield {"type": "final", "answer": "답", "cited": [], "web": [], "route": "web"}
+
+    async with client_for(build(store, graph)) as c:
+        r = await c.post(f"/api/conversations/{t}/messages", json={"content": "질문"})
+    assert ("stage", {"stage": "web"}) in parse_sse(r.text)

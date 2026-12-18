@@ -192,6 +192,8 @@ async def ask(
                         yield _sse("route", {"route": ev["route"]})
                     elif kind == "token":
                         yield _sse("token", {"text": ev["text"]})
+                    elif kind == "stage":
+                        yield _sse("stage", {"stage": ev["stage"]})
                     elif kind == "reset":
                         yield _sse("reset", {})
                     elif kind == "final":

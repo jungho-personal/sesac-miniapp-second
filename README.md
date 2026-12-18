@@ -29,7 +29,7 @@ AI 과정 수강생이 지난 수업 내용을 물어보고, 방금 물어본 �
 | 13 | 골든셋 평가(RAGAS 지표) | 완료 |
 | 14 | 요구사항·문서 마무리 | 남음 |
 
-- 자동 테스트: 단위 테스트 136개, 실제 DB 테스트 12개가 통과합니다.
+- 자동 테스트: 단위 테스트 140개, 실제 DB 테스트 12개가 통과합니다.
 - 배포 전 검토(2026-12-18): 새 검토자가 전체 코드를 보았고, 로그인 없이 강의 내용에 닿는 경로는 찾지 못했습니다. 지적된 초대 코드 시도 제한, 계정 식별, 사용 한도, DB 연결 점유 문제를 고쳤습니다.
 - 설계 문서: `docs/superpowers/specs/2026-12-18-review-helper-design.md`
 - 구현 계획: `docs/superpowers/plans/2026-12-18-review-helper.md`
@@ -234,3 +234,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 골든셋 초안 그대로 평가 실행, 결과로 기본 설정 결정 | `eval/run_eval.py`, `app/config.py`, `tests/test_config.py`, `tests/test_eval_config.py`, `AGENTS.md`, `docs/superpowers/specs/2026-12-18-review-helper-design.md` | 평가 실행기에 재시도·설정별 중간 저장·이어 하기 추가, 평가 결과에 따라 섹션 확장 기본값을 끄고 유사도 문턱을 0.55 로 조정, README 에 평가 결과 작성 |
 | 2026-12-18 | 배포 전 검토 진행 | `app/auth.py`, `app/config.py`, `app/db/schema.py`, `app/db/conn.py`, `app/api/usage.py`, `app/api/chat.py`, `app/api/quiz.py`, `app/api/admin.py`, `app/rag/search.py`, `app/graph/nodes.py`, `app/graph/web_agent.py`, `app/main.py`, `tests/` 6개 파일, `AGENTS.md` | 새 검토자의 지적 반영: 초대 코드 시도를 기다림 없이 기록, 초대 코드 최소 12자, 허용·차단을 GitHub 계정 번호에 묶음, 하루 한도를 질문 받을 때 차감하고 실패 시 되돌림, 퀴즈 만들기도 한도에 포함, 단답 200자 제한, 모델 호출 동안 DB 연결을 쥐지 않게 변경, API 문서 화면 비공개, 설정 오류에 비밀값이 찍히지 않게 함 |
 | 2026-12-18 | 답이 나오다 거절 문구로 바뀌는 문제 수정, 강의 내용과 강의 밖 내용을 함께 물으면 웹 검색으로 보완하도록 조정 | `app/graph/nodes.py`, `app/graph/build.py`, `app/graph/web_agent.py`, `app/graph/state.py`, `app/rag/prompts.py`, `web/app.js`, `tests/test_graph.py`, `tests/test_web_agent.py`, `docs/superpowers/specs/2026-12-18-review-helper-design.md` | 근거 검증이 이유를 먼저 쓰고 판정하게 하고 근거에 없는 문장을 짚지 못한 탈락은 무시, 답이 일부를 찾을 수 없다고 밝히면 보완 단계로 넘김, 보완 단계에 이미 찾은 강의 근거를 넘겨 강의 근거와 웹 출처를 함께 붙임, 강의자료만으로 답한 보완 답을 버리지 않음, 앞 대화 주제를 새 질문에 덧붙이지 않게 다시 쓰기 규칙 보강 |
+| 2026-12-18 | 화면 배치를 그림처럼 변경, 답변 로딩 애니메이션 추가, 답이 줄글로 길게 나오지 않게 형식 개선 | `web/index.html`, `web/style.css`, `web/app.js`, `app/rag/prompts.py`, `app/graph/web_agent.py`, `app/graph/build.py`, `app/api/chat.py`, `tests/test_graph.py`, `tests/test_chat_api.py`, `tests/test_web_agent.py` | 사이드바에 과정 이름을 두고 새 대화 버튼을 아래로 이동, 입력창을 대화 폭에 맞춤, 단계별 문구가 바뀌는 로딩 표시와 글자 커서 추가, 근거 번호를 작은 표지로 표시, 번호 목록과 코드 블록 표시, 답을 짧은 문단과 목록으로 쓰게 프롬프트 수정, 보완 단계 시작을 화면에 알리는 이벤트 추가, 보완 답이 출력 한도에 잘리던 문제 수정 |

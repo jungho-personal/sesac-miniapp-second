@@ -16,10 +16,13 @@ function el(tag, cls, text) {
 // 모델이 쓴 마크다운 가운데 제목, 목록, 굵게, 코드만 DOM 노드로 그린다. HTML 로 해석하지 않는다.
 
 function appendInline(parent, text) {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[근거\s*\d+\])/g);
   for (const part of parts) {
     if (!part) continue;
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+    const cite = part.match(/^\[근거\s*(\d+)\]$/);
+    if (cite) {
+      parent.append(el("span", "cite", `근거 ${cite[1]}`));
+    } else if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
       parent.append(el("strong", "", part.slice(2, -2)));
     } else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
       parent.append(el("code", "", part.slice(1, -1)));
@@ -33,19 +36,32 @@ function renderRich(container, text) {
   container.replaceChildren();
   let list = null;
   let para = null;
+  let pre = null;
   for (const raw of text.split("\n")) {
     const line = raw.trimEnd();
+    if (/^\s*```/.test(line)) {  // 코드 블록의 시작과 끝
+      list = para = null;
+      pre = pre ? null : container.appendChild(el("pre"));
+      continue;
+    }
+    if (pre) {
+      pre.append(document.createTextNode((pre.textContent ? "\n" : "") + raw));
+      continue;
+    }
     const heading = line.match(/^#{1,6}\s+(.*)$/);
-    const item = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+    const bullet = line.match(/^\s*[-*•]\s+(.*)$/);
+    const numbered = line.match(/^\s*\d+[.)]\s+(.*)$/);
     if (heading) {
       list = para = null;
       appendInline(container.appendChild(el("h3")), heading[1]);
-    } else if (item) {
+    } else if (bullet || numbered) {
       para = null;
-      if (!list) list = container.appendChild(el("ul"));
-      appendInline(list.appendChild(el("li")), item[1]);
+      const tag = numbered ? "OL" : "UL";
+      if (!list || list.tagName !== tag) list = container.appendChild(el(tag.toLowerCase()));
+      appendInline(list.appendChild(el("li")), (bullet || numbered)[1]);
     } else if (!line.trim()) {
-      list = para = null;
+      para = null;  // 빈 줄 뒤에도 번호 목록은 이어 간다
+      if (list && list.tagName === "UL") list = null;
     } else {
       list = null;
       if (!para) para = container.appendChild(el("p"));
@@ -53,6 +69,16 @@ function renderRich(container, text) {
       appendInline(para, line);
     }
   }
+}
+
+// 답을 만드는 동안 보여 주는 움직이는 표시
+function thinking(label) {
+  const box = el("div", "thinking");
+  box.setAttribute("role", "status");
+  const dots = el("span", "dots");
+  dots.append(el("i"), el("i"), el("i"));
+  box.append(dots, el("span", "label", label));
+  return box;
 }
 
 // ---------- API ----------
@@ -256,7 +282,7 @@ async function sendQuestion(text) {
   clearQuiz();
   renderMessage({ role: "user", content: text });
   const { wrap, bubble } = renderMessage({ role: "assistant", content: "" });
-  bubble.textContent = "답을 준비하는 중…";
+  bubble.replaceChildren(thinking("질문을 살펴보는 중…"));
   let started = false;
   let answer = "";
   scrollDown();
@@ -271,16 +297,29 @@ async function sendQuestion(text) {
       throw new Error(data.detail || "요청을 처리하지 못했습니다.");
     }
     for await (const { name, data } of readEvents(res)) {
-      if (name === "route" && data.route === "web") {
-        if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "웹 검색으로 보완한 답"));
+      if (name === "route") {
+        if (data.route === "web") {
+          if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "웹 검색으로 보완한 답"));
+        } else if (!started && data.route !== "other") {
+          bubble.replaceChildren(thinking("강의자료를 찾는 중…"));
+        }
       } else if (name === "reset") {
         answer = "";
-        bubble.replaceChildren();
+        bubble.classList.remove("streaming");
+        bubble.replaceChildren(thinking("답을 다시 확인하는 중…"));
         started = true;
+      } else if (name === "stage" && data.stage === "web") {
+        // 먼저 쓴 답은 남겨 두고, 그 아래에 보완 중이라는 표시를 붙인다
+        bubble.classList.remove("streaming");
+        if (answer) renderRich(bubble, answer);
+        else bubble.replaceChildren();
+        bubble.append(thinking("강의자료에 없는 부분을 웹에서 찾는 중…"));
+        scrollDown();
       } else if (name === "token") {
         started = true;
         answer += data.text;
         renderRich(bubble, answer);
+        bubble.classList.add("streaming");
         scrollDown();
       } else if (name === "sources") {
         wrap.append(renderSources(data));
@@ -297,6 +336,7 @@ async function sendQuestion(text) {
       bubble.textContent = err.message || "답변을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
     }
   } finally {
+    bubble.classList.remove("streaming");
     state.busy = false;
     $("send").disabled = false;
     scrollDown();

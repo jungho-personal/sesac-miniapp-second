@@ -73,6 +73,7 @@ async def stream_answer(graph, thread_id: str, question: str) -> AsyncIterator[d
     """
     config = {"configurable": {"thread_id": thread_id}}
     streamed = ""
+    last_answer = ""
     final: dict = {}
     route = ""
     async for mode, data in graph.astream(
@@ -95,9 +96,18 @@ async def stream_answer(graph, thread_id: str, question: str) -> AsyncIterator[d
             elif node == "web":
                 route = update.get("route", route)
                 yield {"type": "route", "route": route}
-            elif node == "ground_check" and not update.get("grounded", True) and streamed:
-                streamed = ""
-                yield {"type": "reset"}
+            elif node == "answer":
+                last_answer = update.get("answer", "")
+            elif node == "ground_check":
+                grounded = update.get("grounded", True)
+                refused = last_answer.strip() == NO_EVIDENCE
+                if (not grounded or refused) and streamed:
+                    streamed = ""
+                    yield {"type": "reset"}  # 탈락한 답과 거절 문장은 화면에서 지운다
+                # 다음이 보완 단계면 미리 알린다(오래 걸려서 화면이 진행 표시를 띄운다)
+                to_web = refused or update.get("missing") or (not grounded and update.get("retry_count", 0) > MAX_RETRY)
+                if route == "lecture_qa" and to_web:
+                    yield {"type": "stage", "stage": "web"}
             elif node == "finalize":
                 final = update
 

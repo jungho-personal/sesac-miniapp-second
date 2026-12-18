@@ -25,6 +25,7 @@ RECURSION_LIMIT = 8  # 모델 호출과 도구 실행을 합친 단계 수. 도�
 TIMEOUT_SECONDS = 45
 MAX_SOURCES = 5
 LECTURE_CHARS = 2000
+MAX_TOKENS = 6000  # 생각 토큰까지 포함한 한도. 2,048 로는 답의 끝이 잘렸다
 
 # 기본 웹 검색 도구를 쓴다. 최신 버전(동적 필터링)은 실제로 재 보니 두 배쯤 느리고 토큰을 세 배쯤 쓰며,
 # 답에 출처 표기가 붙지 않았다.
@@ -44,7 +45,10 @@ WEB_SYSTEM = """[역할]
 - AI, 프로그래밍, 수업 주제와 무관한 요청이면 검색하지 않고, 답할 수 없다고 한 문장으로 말합니다.
 
 [출력 형식]
-- 한국어 존댓말로, 핵심부터 간결하게 씁니다. 여덟 문장 또는 목록 여덟 줄을 넘기지 않습니다.
+- 한국어 존댓말로 씁니다. 첫 문단에 질문의 답을 한두 문장으로 먼저 씁니다.
+- 긴 줄글로 잇지 않습니다. 한 문단은 세 문장 이하로 쓰고, 문단 사이에 빈 줄을 둡니다.
+- 항목이 둘 이상이거나 비교, 단계를 설명할 때는 "- " 목록으로 쓰고, 각 줄은 "**핵심 낱말**: 설명" 꼴로 씁니다.
+- 전체는 문단과 목록을 합쳐 열 줄을 넘기지 않습니다. 표는 쓰지 않습니다.
 - 주소나 "출처:" 목록을 글에 직접 적지 않습니다. 웹 출처는 화면이 따로 보여 줍니다.
 - "강의자료에서 찾지 못했다", "웹에서 확인했다" 같은 말은 적지 않습니다. 화면이 이미 알려 줍니다."""
 
@@ -72,6 +76,14 @@ def collect(content) -> tuple[str, list[dict]]:
             seen.add(url)
             sources.append({"title": (c.get("title") or "").strip() or url, "url": url})
     return "".join(parts).strip(), sources[:MAX_SOURCES]
+
+
+def drop_cut_line(text: str) -> str:
+    """출력 한도에 걸려 끊긴 마지막 줄을 버린다."""
+    lines = text.rstrip().split("\n")
+    if len(lines) > 1 and not lines[-1].rstrip().endswith((".", "]", "다", "요", "?", "!", "`", ")")):
+        return "\n".join(lines[:-1]).rstrip()
+    return text.rstrip()
 
 
 def make_search_lecture_tool(pool, models, settings, retrieve_fn=None, known: list[dict] | None = None):
@@ -108,8 +120,11 @@ def make_search_lecture_tool(pool, models, settings, retrieve_fn=None, known: li
 
 async def run_web_agent(question: str, documents: list[dict], pool, models, settings) -> WebAnswer:
     docs = [dict(d) for d in documents]  # 도구가 번호를 이어 붙인다
+    model = models.decision
+    if hasattr(model, "max_tokens") and hasattr(model, "model_copy"):
+        model = model.model_copy(update={"max_tokens": MAX_TOKENS})
     agent = create_agent(
-        models.decision,
+        model,
         tools=[WEB_SEARCH_TOOL, make_search_lecture_tool(pool, models, settings, known=docs)],
         system_prompt=WEB_SYSTEM,
     )
@@ -118,7 +133,10 @@ async def run_web_agent(question: str, documents: list[dict], pool, models, sett
         agent.ainvoke({"messages": [("human", human)]}, {"recursion_limit": RECURSION_LIMIT}),
         timeout=TIMEOUT_SECONDS,
     )
-    text, sources = collect(result["messages"][-1].content)
+    last = result["messages"][-1]
+    text, sources = collect(last.content)
+    if (getattr(last, "response_metadata", None) or {}).get("stop_reason") == "max_tokens":
+        text = drop_cut_line(text)
     return WebAnswer(text=text, sources=sources, lecture_docs=docs)
 
 
