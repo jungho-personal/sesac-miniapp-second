@@ -1,4 +1,6 @@
-# 미니 앱
+# 미니 앱: 복습 도우미
+
+수업 강의자료를 근거로 질문에 답하고 퀴즈를 내는 복습용 앱입니다. 소개와 구조는 README.md, 설계는 `docs/superpowers/specs/2026-12-18-review-helper-design.md`, 구현 계획은 `docs/superpowers/plans/2026-12-18-review-helper.md` 에 있습니다.
 
 ## 규칙
 - 작업 전에 requirements.md 를 먼저 읽는다
@@ -17,3 +19,36 @@
 - 키, 실명, 연락처는 적지 않는다
 - 다른 파일 수정 후 READEME.md를 수정했다는 기록은 제외한다.
 - 프롬프트로 직접 READEME.md를 수정 요청한 경우에만 READEME.md를 수정했다고 기록을 남긴다.
+
+## 자료와 DB 다루기
+- 강의 PDF, 파싱 결과, 골든셋(`eval/golden*.json`)을 git 에 넣지 않는다. README, 테스트, 주석에 강의 원문을 옮겨 적지 않는다
+- `.env.example` 에는 변수 이름과 모델 이름만 둔다. 키, DB 주소, 비밀값은 `.env` 에만 둔다
+- `git add` 는 파일 경로를 지정한다 (`git add -A`, `git add .` 를 쓰지 않는다)
+- DB 는 다른 프로젝트와 함께 쓴다. `review_dev`(개발), `review`(운영) 스키마만 쓰고 `public`, `inboxpilot` 스키마는 건드리지 않는다
+- `indexing.create_role` 은 비밀번호가 든 주소를 출력하므로 사용자만 실행한다
+- 로그인 없이 쓸 수 있는 주소로 배포하지 않는다. `/api/*` 는 모두 토큰이 필요하다
+- 비용이 드는 실행(전체 인덱싱, 판사 모델 평가)과 배포, `review_dev` 삭제는 먼저 사용자에게 알리고 확인을 받는다
+- 모델이 쓴 글과 근거 글은 화면에 `textContent` 로 넣는다 (`innerHTML` 금지)
+
+## 기술과 명령
+- Python 3.11, uv, FastAPI, LangGraph, LangChain, PostgreSQL + pgvector, 빌드 없는 정적 화면(`web/`)
+- 모델: 답 생성 Solar, 분류·리랭킹·근거 검증·채점 `claude-haiku-5-5`, 평가 판정 `claude-opus-5-5`. 모델 이름은 `.env` 로 바꾼다
+- 설치: `uv sync`
+- 단위 테스트: `uv run pytest -m "not db and not live"`
+- 실제 DB 테스트: `uv run pytest -m db`
+- 표 만들기: `uv run python -m indexing.setup_db`
+- 인덱싱: `uv run python -m indexing.run` (`--dry-run`, `--only <파일>`, `--rebuild`, `--include-notices`)
+- 허용 목록: `uv run python -m indexing.allow add|remove|list <GitHub 아이디>`
+- 로컬 서버: `uv run python dev_server.py` (Windows 에서 `uvicorn` 을 직접 실행하면 DB 비동기 연결이 실패한다)
+
+## 일하는 방식
+- 기능을 고칠 때는 실패하는 테스트를 먼저 쓰고, 통과시킨 뒤 전체 단위 테스트를 돌린다
+- 가짜 모델·가짜 저장소 테스트만으로 끝내지 않는다. 실제 DB 와 실제 모델로 한 번은 돌려 본다 (모델 출력 형식은 필드 이름을 명시한다)
+- 작업은 `feature/review-helper` 브랜치에서 하고, `main` 병합은 사용자 확인 뒤에 한다
+- 설계나 계획과 다르게 정한 것은 설계 문서에 반영한다
+
+## 현재 상태 (2026-12-18)
+- 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈
+- 확인 못 한 것: 실제 GitHub 로그인 (GitHub OAuth 앱 등록과 `.env` 의 `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` 이 필요하다)
+- 남은 것(계획의 Task 번호): 12 웹 보완 검색 에이전트 → 13 골든셋 평가 → 배포 전 검토 → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
+- 알려진 점: 강의 밖 질문은 지금 "근거를 찾을 수 없다"로 끝난다(웹 보완은 Task 12). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다
