@@ -12,7 +12,7 @@ def parse_pdf(path: Path) -> tuple[list[Element], dict]:
     """요소 목록과, DB 에 그대로 저장할 원본 결과를 돌려준다.
 
     - 표는 마크다운 표로, 차트와 그림은 설명 글로 받는다.
-    - 이미지뿐인 PDF 도 OCR 로 글자를 읽는다(ocr="auto").
+    - 모든 쪽을 OCR 로 읽는다(ocr="force"). 이미지뿐인 PDF 도 읽힌다.
     - 긴 PDF 는 라이브러리가 10쪽씩 나눠 보내고 쪽 번호를 이어 붙인다.
     """
     loader = UpstageDocumentParseLoader(
@@ -20,7 +20,7 @@ def parse_pdf(path: Path) -> tuple[list[Element], dict]:
         api_key=get_settings().upstage_api_key,
         split="element",
         output_format="markdown",
-        ocr="auto",
+        ocr="force",  # 글자 층의 숫자와 문장부호가 깨져 있는 PDF 가 있어 항상 OCR 로 읽는다
         chart_recognition=True,
         coordinates=False,
     )

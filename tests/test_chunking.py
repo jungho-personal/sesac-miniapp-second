@@ -42,3 +42,48 @@ def test_markdown_heading_marks_stripped_from_section_names():
     assert cs[0].section == "다섯째 › 다섯"
     cs2 = build_chunks([Element(1, "heading1", "# 여섯째 마당"), Element(2, "paragraph", body(30))], META)
     assert cs2[0].section == "여섯째 마당"
+
+
+def test_footer_and_image_placeholders_dropped():
+    els = [Element(1, "paragraph", "첫째 › 하나\n" + body(30)),
+           Element(1, "figure", "![image](/image/placeholder)\n그림 속 글자"),
+           Element(1, "footer", "바닥글 글자")]
+    c = build_chunks(els, META)[0]
+    assert "바닥글" not in c.content and "placeholder" not in c.content and "그림 속 글자" in c.content
+
+
+def test_copyright_page_with_markdown_heading_is_skipped():
+    els = [Element(1, "heading1", "# 저작권 안내"), Element(1, "list", body(40)),
+           Element(2, "paragraph", body(30))]
+    cs = build_chunks(els, META)
+    assert [c.page for c in cs] == [2]
+
+
+def test_ocr_style_breadcrumb_with_greater_than():
+    els = [Element(1, "paragraph", "첫째 > 하나"), Element(1, "paragraph", body(30)),
+           Element(2, "paragraph", "첫째 > 하나\n" + body(30))]
+    cs = build_chunks(els, META)
+    assert {c.section for c in cs} == {"첫째 › 하나"} and {c.section_seq for c in cs} == {1}
+
+
+def test_code_line_with_greater_than_is_not_a_breadcrumb():
+    cs = build_chunks([Element(1, "paragraph", "if a > b: return x\n" + body(30))], META)
+    assert cs[0].section == "예시 강의" and "a > b" in cs[0].content
+
+
+def test_divider_page_with_repeated_title_is_deduplicated():
+    cs = build_chunks([Element(1, "heading1", "# 일곱째 마당"), Element(1, "paragraph", "일곱째 마당"),
+                       Element(2, "paragraph", body(30))], META)
+    assert cs[0].section == "일곱째 마당"
+
+
+def test_breadcrumb_spacing_variants_are_one_section():
+    els = [Element(1, "paragraph", "첫째 > 하나 둘\n" + body(30)),
+           Element(2, "paragraph", "첫째 > 하나둘\n" + body(30))]
+    cs = build_chunks(els, META)
+    assert {c.section_seq for c in cs} == {1} and {c.section for c in cs} == {"첫째 › 하나 둘"}
+
+
+def test_rule_lines_are_dropped():
+    cs = build_chunks([Element(1, "paragraph", "---\n여덟째 마당"), Element(2, "paragraph", body(30))], META)
+    assert cs[0].section == "여덟째 마당"
