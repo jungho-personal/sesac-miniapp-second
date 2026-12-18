@@ -463,16 +463,86 @@ async function loadQuizHistory() {
     for (const h of ["날짜", "대화", "점수"]) head.append(el("th", "", h));
     table.append(head);
     for (const q of list) {
-      const row = el("tr");
+      const row = el("tr", "quiz-row");
+      row.tabIndex = 0;
+      row.setAttribute("aria-expanded", "false");
+      row.title = "눌러서 문제 보기";
       row.append(el("td", "", new Date(q.created_at).toLocaleString("ko-KR")));
       row.append(el("td", "", q.title || "대화"));
       row.append(el("td", "", q.score === null ? "미제출" : `${q.score} / ${q.total}`));
+      const toggle = () => toggleQuizDetail(row, q.quiz_id);
+      row.addEventListener("click", toggle);
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+      });
       table.append(row);
     }
     box.replaceChildren(table);
   } catch (err) {
     if (!(err instanceof AuthError)) box.replaceChildren(el("p", "notice", err.message));
   }
+}
+
+// 퀴즈 기록의 한 줄을 누르면 그 아래에 문제, 내가 쓴 답, 정답과 해설을 펼친다
+async function toggleQuizDetail(row, quizId) {
+  const next = row.nextElementSibling;
+  if (next && next.classList.contains("quiz-detail")) {
+    next.remove();
+    row.setAttribute("aria-expanded", "false");
+    return;
+  }
+  const detail = el("tr", "quiz-detail");
+  const cell = el("td");
+  cell.colSpan = 3;
+  cell.append(el("p", "hint", "불러오는 중…"));
+  detail.append(cell);
+  row.after(detail);
+  row.setAttribute("aria-expanded", "true");
+  try {
+    const quiz = await apiJson(`/api/quizzes/${quizId}`);
+    cell.replaceChildren();
+    if (quiz.score === null) cell.append(el("p", "hint", "아직 제출하지 않은 퀴즈라 정답과 해설은 보이지 않습니다."));
+    for (const q of quiz.questions) {
+      const item = el("div", "quiz-item");
+      item.append(el("div", "q", `${q.seq}. ${q.question}`));
+      if (q.kind === "choice" && q.choices.length) {
+        const ul = el("ul");
+        for (const c of q.choices) ul.append(el("li", c === q.user_answer ? "picked" : "", c));
+        item.append(ul);
+      }
+      if (quiz.score !== null) {
+        item.append(el("div", "mine", `내 답: ${q.user_answer || "(답하지 않음)"}`));
+        const box = el("div", `result ${q.is_correct ? "ok" : "bad"}`);
+        box.append(el("div", "verdict", q.is_correct ? "정답" : "오답"));
+        box.append(el("div", "", `정답: ${q.answer}`));
+        box.append(el("div", "", q.explanation || ""));
+        if (q.source && q.source.title) {
+          const day = q.source.day !== null && q.source.day !== undefined ? `${q.source.day}일차 · ` : "";
+          box.append(el("div", "hint", `근거: ${day}${q.source.title} · ${q.source.page}쪽`));
+        }
+        item.append(box);
+      }
+      cell.append(item);
+    }
+  } catch (err) {
+    if (!(err instanceof AuthError)) cell.replaceChildren(el("p", "notice", err.message));
+  }
+}
+
+// 사이드바의 구분선을 오른쪽 탭 줄, 입력창의 선과 같은 높이에 맞춘다
+function syncSidebarLines() {
+  const app = $("app-view");
+  const top = document.querySelector(".topbar");
+  const ask = $("ask-form");
+  const apply = () => {
+    const th = top.getBoundingClientRect().height;  // 소수점까지 맞춘다
+    const ah = ask.getBoundingClientRect().height;
+    if (th) app.style.setProperty("--top-h", `${th}px`);
+    if (ah) app.style.setProperty("--ask-h", `${ah}px`);  // 다른 탭에서는 마지막 값을 유지
+  };
+  new ResizeObserver(apply).observe(top);
+  new ResizeObserver(apply).observe(ask);
+  apply();
 }
 
 // ---------- 화면 전환 ----------
@@ -535,6 +605,7 @@ async function start() {
     $("tab-admin").hidden = !me.is_admin;
     $("login-view").hidden = true;
     $("app-view").hidden = false;
+    if (!state.synced) { syncSidebarLines(); state.synced = true; }
     const list = await loadConversations();
     if (list.length) await openConversation(list[0].thread_id);
     else $("messages").replaceChildren(emptyHint());

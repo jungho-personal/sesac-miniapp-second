@@ -264,3 +264,21 @@ async def test_stream_hides_refusal_sentence_before_supplement():
     graph, _, _, _ = make(QA, texts=(NO_EVIDENCE,), web_fn=web_ok())
     kinds = [(e["type"], e.get("stage")) for e in [e async for e in stream_answer(graph, "t-stage2", "질문")]]
     assert ("stage", "web") in kinds and "stage" not in [k for k, _ in kinds[:1]]
+
+
+def test_excerpt_drops_diagram_labels_and_keeps_sentences():
+    """그림에서 읽힌 짧은 낱말 줄은 빼고, 제목과 문장만 남긴다."""
+    from app.graph.nodes import clean_excerpt
+
+    raw = "머리말\n# 예시 제목(Example Title)\n예시는 설명을 돕기 위해 지어낸 문장입니다.\n상자\n화살표\n상자\n상자\n입력 출력\n두 번째 문장도 끝까지 적혀 있습니다."
+    assert clean_excerpt(raw) == "예시 제목(Example Title)\n예시는 설명을 돕기 위해 지어낸 문장입니다.\n두 번째 문장도 끝까지 적혀 있습니다."
+    assert clean_excerpt("상자\n화살표\n상자") == "상자 · 화살표"  # 문장이 하나도 없으면 낱말을 한 줄로
+    long = clean_excerpt("가나다라마바사 아자차카타파하 문장입니다. " * 30)
+    assert len(long) <= 301 and long.endswith("…")
+
+
+def test_excerpt_flattens_table_rows():
+    from app.graph.nodes import clean_excerpt
+
+    raw = "# 예시 표\n| 이름 | 뜻 |\n| --- | --- |\n| 가나다(abc) | 지어낸 설명을 적은 칸입니다 |\n| 묶음 | 묶음 | 같은 칸이 반복된 줄 |"
+    assert clean_excerpt(raw) == "예시 표\n이름 · 뜻\n가나다(abc) · 지어낸 설명을 적은 칸입니다\n묶음 · 같은 칸이 반복된 줄"

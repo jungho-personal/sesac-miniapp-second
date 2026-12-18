@@ -55,4 +55,5 @@
 ## 현재 상태 (2026-12-18)
 - 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색, 골든셋 평가(결과는 README 의 "평가 결과")
 - 배포 전 검토 완료(2026-12-18). 남은 것(계획의 Task 번호): → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
+- 할 일(사용자가 미뤄 둠): 답 생성 모델을 Solar 에서 Claude 로 바꾸기. 추천은 `claude-haiku-5-5`, 부족하면 `claude-sonnet-5-5`. `app/models.py` 의 답 모델이 Solar 전용이라 코드 수정이 필요하고, 바꾸면 README 의 평가 점수를 다시 재야 한다
 - 알려진 점: 웹 검색 도구는 기본 버전(`web_search_20250305`)을 쓴다(최신 버전은 느리고 출처가 붙지 않았다). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다(허용 목록에는 없다)

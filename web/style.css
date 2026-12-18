@@ -36,14 +36,18 @@ button.icon { display: none; padding: 6px 10px; }
 
 /* 전체 틀 */
 .app { display: flex; height: 100%; }
-.sidebar { width: 240px; flex: none; display: flex; flex-direction: column; gap: 12px;
-  padding: 14px 12px; background: var(--panel); border-right: 1px solid var(--line); }
-.brand { font-size: 19px; font-weight: 700; padding: 4px 8px 8px; letter-spacing: -.01em; }
-#conversations { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.sidebar { width: 240px; flex: none; display: flex; flex-direction: column; background: var(--panel); border-right: 1px solid var(--line); }
+/* 위 구분선은 오른쪽 탭 줄의 아래 선과, 아래 구분선은 입력창 위 선과 같은 높이에 둔다(높이는 app.js 가 맞춘다) */
+.brand { flex: none; height: var(--top-h, 55px); display: flex; align-items: center; padding: 0 20px;
+  font-size: 18px; font-weight: 700; letter-spacing: -.01em; border-bottom: 1px solid var(--line); }
+.new-chat { flex: none; padding: 12px; }
+.new-chat button { width: 100%; }
+#conversations { padding: 12px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
 #conversations button { text-align: left; border: 0; background: none; padding: 8px 10px; font-size: 14px; flex: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #conversations button[aria-current="true"] { background: var(--user); font-weight: 600; }
-.me { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 14px; }
+.me { flex: none; height: var(--ask-h, 72px); display: flex; justify-content: space-between; align-items: center;
+  padding: 0 16px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
 
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .topbar { display: flex; align-items: center; gap: 8px; padding: 10px 16px;
@@ -136,3 +140,16 @@ details.sources summary { cursor: pointer; color: var(--muted); }
 }
 .history td.blocked { color: var(--bad); font-weight: 600; }
 .history td button { padding: 4px 10px; }
+
+/* 퀴즈 기록 상세 */
+.history tr.quiz-row { cursor: pointer; }
+.history tr.quiz-row:hover td { background: var(--bg); }
+.history tr.quiz-row td:first-child::before { content: "▸ "; color: var(--muted); }
+.history tr.quiz-row[aria-expanded="true"] td:first-child::before { content: "▾ "; }
+.history tr.quiz-detail > td { background: var(--bg); padding: 14px 16px; }
+.quiz-item { margin: 0 0 16px; }
+.quiz-item:last-child { margin-bottom: 0; }
+.quiz-item .q { font-weight: 600; margin-bottom: 6px; }
+.quiz-item ul { margin: 0 0 6px; padding-left: 20px; color: var(--muted); }
+.quiz-item li.picked { color: var(--ink); font-weight: 600; }
+.quiz-item .mine { margin-bottom: 4px; }

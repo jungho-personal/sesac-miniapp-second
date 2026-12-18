@@ -24,7 +24,7 @@ log = logging.getLogger("app.graph")
 
 RECENT = 6  # 모델에 보내는 최근 메시지 수
 CONDENSE_AFTER = 12  # 메시지가 이보다 많아지면 앞부분을 요약한다
-EXCERPT = 200
+EXCERPT = 300
 _CITE = re.compile(r"\[근거\s*(\d+)\]")
 RETRY_NOTE = "\n\n(이전 답에 근거에 없는 내용이 있었습니다. 근거에 있는 내용만으로 다시 답하세요.)"
 
@@ -72,6 +72,32 @@ def _numbered(docs) -> list[dict]:
     ]
 
 
+def clean_excerpt(content: str, limit: int = EXCERPT) -> str:
+    """화면의 "근거 보기"에 보여 줄 발췌. 제목과 문장만 남긴다.
+
+    슬라이드의 그림에서 읽힌 글자는 "상자", "화살표" 같은 짧은 낱말이 줄마다 흩어져 있다.
+    제목 줄과, 문장으로 끝나거나 충분히 긴 줄만 남기고 같은 줄은 한 번만 쓴다.
+    """
+    kept, labels, seen = [], [], set()
+    for raw in content.split("\n"):
+        line = raw.strip()
+        if not line or line in seen:
+            continue
+        seen.add(line)
+        if line.startswith("|"):  # 표의 한 줄. 구분 줄은 버리고, 칸은 가운뎃점으로 잇는다
+            cells = list(dict.fromkeys(c.strip() for c in line.strip("|").split("|") if c.strip()))
+            if cells and not all(set(c) <= set("-: ") for c in cells):
+                kept.append(" · ".join(cells))
+        elif line.startswith("#"):
+            kept.append(line.lstrip("#").strip())
+        elif len(line) >= 16 or line.endswith((".", "다", "요", "?", "!", ":")) and len(line) >= 10:
+            kept.append(line)
+        else:
+            labels.append(line)
+    text = "\n".join(k for k in kept if k) or " · ".join(labels)
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
 def _cited(answer: str, documents: list[dict]) -> list[dict]:
     """답에 실제로 쓰인 [근거 n] 만 골라 화면에 보여 줄 모양으로 만든다."""
     by_n = {d["n"]: d for d in documents}
@@ -81,7 +107,7 @@ def _cited(answer: str, documents: list[dict]) -> list[dict]:
             seen.add(n)
             d = by_n[n]
             out.append({"n": n, "chunk_id": d["chunk_id"], "day": d["day"], "title": d["title"],
-                        "page": d["page"], "excerpt": d["content"][:EXCERPT]})
+                        "page": d["page"], "excerpt": clean_excerpt(d["content"])})
     return out
 
 

@@ -88,7 +88,8 @@ class QuizStore:
 
     async def _questions(self, conn, quiz_id: int) -> list[dict]:
         cur = await conn.execute(
-            "SELECT q.id, q.seq, q.kind, q.question, q.choices, q.answer, q.explanation, c.day, d.title, c.page "
+            "SELECT q.id, q.seq, q.kind, q.question, q.choices, q.answer, q.explanation, c.day, d.title, c.page, "
+            "q.user_answer, q.is_correct "
             "FROM quiz_questions q LEFT JOIN chunks c ON c.id = q.source_chunk_id "
             "LEFT JOIN documents d ON d.id = c.document_id WHERE q.quiz_id = %s ORDER BY q.seq",
             (quiz_id,),
@@ -97,6 +98,7 @@ class QuizStore:
             {
                 "id": r[0], "seq": r[1], "kind": r[2], "question": r[3], "choices": r[4] or [],
                 "answer": r[5], "explanation": r[6], "source": {"day": r[7], "title": r[8], "page": r[9]},
+                "user_answer": r[10], "is_correct": r[11],
             }
             for r in await cur.fetchall()
         ]
@@ -221,3 +223,28 @@ async def submit_quiz(
 @router.get("/api/quizzes")
 async def list_quizzes(user: User = Depends(current_user), store=Depends(get_quiz_store)):
     return await store.list_quizzes(user.id)
+
+
+@router.get("/api/quizzes/{quiz_id}")
+async def quiz_detail(quiz_id: int, user: User = Depends(current_user), store=Depends(get_quiz_store)):
+    """푼 퀴즈의 문제, 내가 쓴 답, 정답과 해설. 아직 제출하지 않은 퀴즈는 정답과 해설을 가린다."""
+    quiz = await store.get_quiz(user.id, quiz_id)
+    if quiz is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    done = quiz["score"] is not None
+    return {
+        "quiz_id": quiz_id,
+        "score": quiz["score"],
+        "total": len(quiz["questions"]),
+        "questions": [
+            {
+                "seq": q["seq"], "kind": q["kind"], "question": q["question"], "choices": q["choices"],
+                "user_answer": q.get("user_answer") if done else None,
+                "is_correct": q.get("is_correct") if done else None,
+                "answer": q["answer"] if done else None,
+                "explanation": q["explanation"] if done else None,
+                "source": q["source"] if done else None,
+            }
+            for q in quiz["questions"]
+        ],
+    }

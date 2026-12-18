@@ -137,6 +137,10 @@ class FakeQuizStore:
         if self.quizzes[quiz_id]["score"] is not None:
             return False
         self.quizzes[quiz_id]["score"] = score
+        for qid, given, ok in graded:
+            for q in self.quizzes[quiz_id]["questions"]:
+                if q["id"] == qid:
+                    q["user_answer"], q["is_correct"] = given, ok
         return True
 
     async def list_quizzes(self, user_id):
@@ -290,3 +294,41 @@ async def test_long_short_answer_is_cut_before_grading(monkeypatch):
         qid = str(made["questions"][0]["id"])
         r = await c.post(f"/api/quizzes/{made['quiz_id']}/submit", json={"answers": {qid: "가" * 5000}})
     assert r.status_code == 200 and [len(x) for x in seen] == [quiz_api.MAX_ANSWER]
+
+
+async def test_quiz_detail_shows_what_was_asked_and_answered():
+    """퀴즈 기록에서 어떤 문제를 풀었고 무엇을 답했는지 다시 볼 수 있다."""
+    store = FakeQuizStore()
+    app = build(store, models([choice(), short()], verdicts=[{"correct": False}]))
+    async with client_for(app) as c:
+        quiz = await make_quiz(c)
+        q1, q2 = quiz["questions"]
+        await c.post(f"/api/quizzes/{quiz['quiz_id']}/submit", json={"answers": {str(q1["id"]): "가", str(q2["id"]): "몰라"}})
+        r = await c.get(f"/api/quizzes/{quiz['quiz_id']}")
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["score"], body["total"]) == (1, 2)
+    first, second = body["questions"]
+    assert first["question"] == "예시 질문?" and sorted(first["choices"]) == ["가", "나", "다", "라"]
+    assert (first["user_answer"], first["is_correct"], first["answer"]) == ("가", True, "가")
+    assert (second["user_answer"], second["is_correct"], second["answer"]) == ("몰라", False, "100도")
+    assert second["explanation"] == "예시 해설" and second["source"]["title"] == "예시 강의"
+
+
+async def test_quiz_detail_hides_answers_until_submitted():
+    store = FakeQuizStore()
+    async with client_for(build(store, models([choice()]))) as c:
+        quiz = await make_quiz(c)
+        body = (await c.get(f"/api/quizzes/{quiz['quiz_id']}")).json()
+    q = body["questions"][0]
+    assert body["score"] is None and q["question"] == "예시 질문?"
+    assert q["answer"] is None and q["explanation"] is None and q["is_correct"] is None
+
+
+async def test_quiz_detail_of_other_user_is_404():
+    store = FakeQuizStore()
+    m = models([choice()])
+    async with client_for(build(store, m)) as c:
+        quiz = await make_quiz(c)
+    async with client_for(build(store, m, user=OTHER)) as c:
+        assert (await c.get(f"/api/quizzes/{quiz['quiz_id']}")).status_code == 404

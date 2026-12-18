@@ -14,6 +14,7 @@ from app.auth import User, current_user, get_pool
 from app.config import Settings, get_settings
 from app.api import usage
 from app.graph.build import stream_answer
+from app.graph.nodes import clean_excerpt
 
 log = logging.getLogger("app.chat")
 router = APIRouter()
@@ -159,7 +160,12 @@ async def create_conversation(user: User = Depends(current_user), store=Depends(
 @router.get("/api/conversations/{thread_id}/messages")
 async def list_messages(thread_id: str, user: User = Depends(current_user), store=Depends(get_store)):
     await _own_thread(store, user, thread_id)
-    return await store.list_messages(thread_id)
+    messages = await store.list_messages(thread_id)
+    # 예전에 저장된 발췌에도 같은 정리를 적용한다(이미 정리된 글은 그대로 나온다)
+    for m in messages:
+        for c in (m.get("sources") or {}).get("cited") or []:
+            c["excerpt"] = clean_excerpt(c.get("excerpt") or "")
+    return messages
 
 
 @router.post("/api/conversations/{thread_id}/messages")
