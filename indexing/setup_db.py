@@ -31,7 +31,12 @@ def main() -> int:
             print(f"pgvector {row['extversion']} 은 너무 낮습니다. {need} 이상이 필요합니다.")
             return 1
 
-        for stmt in schema_statements(schema):
+        stmts = schema_statements(schema)
+        exists = conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,)).fetchone()
+        if exists:
+            # 전용 계정은 DB 에 스키마를 새로 만들 권한이 없다. 이미 있으면 CREATE SCHEMA 를 건너뛴다.
+            stmts = stmts[1:]
+        for stmt in stmts:
             conn.execute(stmt)
         PostgresSaver(conn).setup()
 

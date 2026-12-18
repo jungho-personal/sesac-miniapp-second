@@ -1,3 +1,6 @@
+import asyncio
+import sys
+
 import pytest
 
 from app.config import Settings
@@ -11,3 +14,8 @@ def _clean_settings_env(monkeypatch):
     """
     for name in Settings.model_fields:
         monkeypatch.delenv(name.upper(), raising=False)
+
+
+if sys.platform == "win32":
+    # psycopg 의 비동기 연결은 Windows 기본 이벤트 루프(Proactor)에서 동작하지 않는다
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
