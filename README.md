@@ -56,3 +56,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 청크 방식 비교, 웹 검색과 판사 모델 후보 조사 후 추천안대로 진행. 개발 DB 는 Railway CLI 로 운영 DB 사용 | `docs/superpowers/specs/2026-12-18-review-helper-design.md`, `docs/superpowers/plans/2026-12-18-review-helper.md` | 설계 문서에 청크(쪽 검색 + 섹션 넓히기), Claude 웹 검색, 판단용·판사 모델, 개발용 스키마와 전용 계정을 반영하고 구현 계획(14개 작업)을 새로 작성 |
 | 2026-12-18 | GitHub 에 저장소를 만들어 올리고 구현 시작 | `.gitignore` | 비밀값, 강의자료 PDF, 골든셋, 가상 환경을 git 에서 제외하도록 새로 작성 |
 | 2026-12-18 | 구현 계획 Task 1: 프로젝트 뼈대와 설정 | `pyproject.toml`, `uv.lock`, `.env.example`, `app/__init__.py`, `app/config.py`, `tests/test_config.py` | 프로젝트 뼈대와 환경 설정 모듈(스키마와 JWT 비밀값 검증 포함)을 새로 작성 |
+| 2026-12-18 | 구현 계획 Task 3: 파일 이름 읽기와 청크 나누기 | `indexing/naming.py`, `indexing/chunking.py`, `tests/test_naming.py`, `tests/test_chunking.py` | 파일 이름에서 일차와 제목을 읽는 함수와, 쪽 단위로 섹션 이름을 붙여 청크로 나누는 함수를 새로 작성 |
