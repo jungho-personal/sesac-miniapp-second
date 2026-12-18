@@ -33,3 +33,12 @@ def test_table_stays_in_page_chunk():
 
 def test_no_section_falls_back_to_title():
     assert build_chunks([Element(1, "paragraph", body(30))], META)[0].section == "예시 강의"
+
+
+def test_markdown_heading_marks_stripped_from_section_names():
+    els = [Element(1, "heading1", "# 다섯째 마당"),
+           Element(2, "paragraph", "## 다섯째 › 다섯\n" + body(30))]
+    cs = build_chunks(els, META)
+    assert cs[0].section == "다섯째 › 다섯"
+    cs2 = build_chunks([Element(1, "heading1", "# 여섯째 마당"), Element(2, "paragraph", body(30))], META)
+    assert cs2[0].section == "여섯째 마당"

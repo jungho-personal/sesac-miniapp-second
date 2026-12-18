@@ -11,6 +11,12 @@ OVERLAP = 100
 
 _COPYRIGHT_LINE = re.compile(r"무단\s*전재")
 _BREADCRUMB = re.compile(r"^\S.*\S\s*›\s*\S.*$")
+_MD_HEADING = re.compile(r"^#+\s*")
+
+
+def _plain(line: str) -> str:
+    # 문서 파싱 결과가 마크다운이라 제목 줄 앞의 # 을 뗀다
+    return _MD_HEADING.sub("", line.strip()).strip()
 
 
 @dataclass(frozen=True)
@@ -63,13 +69,13 @@ def build_chunks(elements: list[Element], meta: DocMeta) -> list[Chunk]:
             seen += 1
             if seen > 3:
                 break
-            if _BREADCRUMB.match(ln.strip()):
+            if _BREADCRUMB.match(_plain(ln)):
                 crumb_idx = i
                 break
 
         crumb = None
         if crumb_idx is not None:
-            crumb = lines[crumb_idx].strip()
+            crumb = _plain(lines[crumb_idx])
             lines = lines[:crumb_idx] + lines[crumb_idx + 1:]
         content = "\n".join(lines).strip()
         chars = _count(content)
@@ -81,7 +87,7 @@ def build_chunks(elements: list[Element], meta: DocMeta) -> list[Chunk]:
         elif chars < MIN_PAGE_CHARS:
             # 구분 쪽: 청크 없이 다음 쪽부터의 섹션 이름이 된다
             if chars:
-                section = " ".join(ln.strip() for ln in lines if ln.strip())
+                section = " ".join(_plain(ln) for ln in lines if ln.strip())
                 seq += 1
             continue
 

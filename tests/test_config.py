@@ -16,3 +16,10 @@ def test_rejects_other_schemas(name):
 def test_rejects_short_jwt_secret():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, **{**BASE, "jwt_secret": "short"})
+
+
+def test_empty_env_value_falls_back_to_default(monkeypatch):
+    monkeypatch.setenv("DB_SCHEMA", "")
+    monkeypatch.setenv("DAILY_QUESTION_LIMIT", "")
+    s = Settings(_env_file=None, **BASE)
+    assert s.db_schema == "review_dev" and s.daily_question_limit == 100

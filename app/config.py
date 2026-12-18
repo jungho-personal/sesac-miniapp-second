@@ -7,7 +7,7 @@ ALLOWED_SCHEMAS = {"review", "review_dev"}
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
 
     database_url: str
     db_schema: str = "review_dev"
