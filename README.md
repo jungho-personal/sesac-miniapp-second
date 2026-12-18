@@ -31,7 +31,7 @@ GitHub 로 로그인한 뒤 초대 코드를 넣은 수강생만 이용할 수 �
 | 13 | 골든셋 평가(RAGAS 지표) | 완료 |
 | 14 | 요구사항·문서 마무리 | 남음 |
 
-- 자동 테스트: 단위 테스트 145개, 실제 DB 테스트 12개가 통과합니다.
+- 자동 테스트: 단위 테스트 146개, 실제 DB 테스트 12개가 통과합니다.
 - 배포 전 검토(2026-12-18): 새 검토자가 전체 코드를 보았고, 로그인 없이 강의 내용에 닿는 경로는 찾지 못했습니다. 지적된 초대 코드 시도 제한, 계정 식별, 사용 한도, DB 연결 점유 문제를 고쳤습니다.
 - 설계 문서: `docs/superpowers/specs/2026-12-18-review-helper-design.md`
 - 구현 계획: `docs/superpowers/plans/2026-12-18-review-helper.md`
@@ -240,3 +240,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 사이드바 구분선 정렬과 이름 수정, 퀴즈 기록에서 푼 문제 보기, 근거 보기에 필요한 내용만 표시, 답 모델 교체는 할 일로 기록 | `web/index.html`, `web/style.css`, `web/app.js`, `app/api/quiz.py`, `app/api/chat.py`, `app/graph/nodes.py`, `tests/test_quiz.py`, `tests/test_graph.py`, `AGENTS.md` | 사이드바 위아래 구분선을 탭 줄과 입력창의 선 높이에 맞춤, 퀴즈 기록의 줄을 누르면 문제·내 답·정답·해설을 펼쳐 보는 API와 화면 추가(제출 전에는 정답을 가림), 근거 발췌에서 그림의 짧은 낱말 줄을 빼고 제목과 문장만 남김, 표는 한 줄로 펴서 표시 |
 | 2026-12-18 | 배포 준비와 Railway 서비스 생성 | `Dockerfile`, `railway.toml`, `.dockerignore` | 서버용 Docker 이미지 설정(앱과 화면만 포함, 서버 한 대), Railway 빌드와 상태 확인 설정 추가. 운영 스키마 `review` 에 표를 만들고 강의 파일 12개(청크 308개)를 적재 |
 | 2026-12-18 | Railway 변수와 OAuth 설정을 마쳤으니 배포 | `AGENTS.md` | Railway 의 review-helper 서비스에 배포하고 공개 주소에서 상태 확인(200), 토큰 없는 API 접근 차단(401), 문서 화면 비공개(404), 보안 헤더를 확인. README 에 공개 주소 기록 |
+| 2026-12-18 | 운영 DB 주소를 내부망으로 변경, GitHub 에 푸시하면 운영에 반영되게 설정 | `app/api/chat.py`, `railway.toml`, `tests/test_chat_api.py`, `AGENTS.md` | Railway 의 DB 주소를 내부망 주소로 교체, 서비스에 GitHub 저장소의 작업 브랜치를 연결해 푸시하면 자동 배포, DB 연결까지 확인하는 `/readyz` 를 추가하고 배포 상태 확인 경로로 지정 |

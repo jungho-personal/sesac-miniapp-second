@@ -7,7 +7,7 @@ import uuid
 from typing import AsyncIterator, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.auth import User, current_user, get_pool
@@ -144,6 +144,21 @@ async def _own_thread(store, user: User, thread_id: str) -> None:
 
 @router.get("/healthz")
 def healthz():
+    return {"ok": True}
+
+
+@router.get("/readyz")
+async def readyz(request: Request):
+    """DB 까지 닿는지 본다. 배포 때 이 주소가 200 이어야 새 버전으로 바뀐다."""
+    pool = getattr(request.app.state, "pool", None)
+    try:
+        if pool is None:
+            raise RuntimeError("no pool")
+        async with pool.connection(timeout=5) as conn:
+            await conn.execute("SELECT 1")
+    except Exception as e:
+        log.error("DB 확인 실패: %s", type(e).__name__)
+        return JSONResponse({"ok": False}, status_code=503)
     return {"ok": True}
 
 

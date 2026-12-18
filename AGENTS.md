@@ -54,7 +54,7 @@
 
 ## 현재 상태 (2026-12-18)
 - 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색, 골든셋 평가(결과는 README 의 "평가 결과")
-- 배포 완료(2026-12-18): Railway 프로젝트의 `review-helper` 서비스, 스키마 `review`, 주소는 README 의 "공개 URL". 다시 배포: `railway up --service review-helper --ci` (사용자 확인 뒤). 운영 변수는 Railway 대시보드에 있고 로컬 `.env` 와 다르다(OAuth 앱, JWT 비밀값이 따로다)
+- 배포 완료(2026-12-18): Railway 프로젝트의 `review-helper` 서비스, 스키마 `review`, 주소는 README 의 "공개 URL". `feature/review-helper` 브랜치에 푸시하면 자동으로 배포된다(`main` 에 합친 뒤에는 배포 브랜치를 `main` 으로 바꾼다). 그래서 운영에 나가면 안 되는 변경은 푸시하기 전에 사용자에게 확인한다. 배포는 `/readyz`(DB 연결 확인)가 200 이어야 새 버전으로 바뀐다. DB 는 내부망 주소로 붙는다. 운영 변수는 Railway 대시보드에 있고 로컬 `.env` 와 다르다(OAuth 앱, JWT 비밀값이 따로다)
 - 남은 것(계획의 Task 번호): 14 `requirements.md` 와 README 마무리 → 최종 검토 → `main` 병합
 - 할 일(사용자가 미뤄 둠): 답 생성 모델을 Solar 에서 Claude 로 바꾸기. 추천은 `claude-haiku-5-5`, 부족하면 `claude-sonnet-5-5`. `app/models.py` 의 답 모델이 Solar 전용이라 코드 수정이 필요하고, 바꾸면 README 의 평가 점수를 다시 재야 한다
 - 알려진 점: 웹 검색 도구는 기본 버전(`web_search_20250305`)을 쓴다(최신 버전은 느리고 출처가 붙지 않았다). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다(허용 목록에는 없다)

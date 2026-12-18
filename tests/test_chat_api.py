@@ -283,3 +283,33 @@ async def test_stage_event_is_forwarded():
     async with client_for(build(store, graph)) as c:
         r = await c.post(f"/api/conversations/{t}/messages", json={"content": "질문"})
     assert ("stage", {"stage": "web"}) in parse_sse(r.text)
+
+
+async def test_readyz_reports_db_connection_without_details():
+    """배포 상태 확인용. DB 에 닿으면 200, 못 닿으면 503. 주소나 오류 내용은 내보내지 않는다."""
+    from contextlib import asynccontextmanager
+
+    class Conn:
+        async def execute(self, sql):
+            return None
+
+    class GoodPool:
+        @asynccontextmanager
+        async def connection(self, timeout=None):
+            yield Conn()
+
+    class BadPool:
+        @asynccontextmanager
+        async def connection(self, timeout=None):
+            raise RuntimeError("postgresql://user:secret@host/db 연결 실패")
+            yield
+
+    app = build(FakeStore(), FakeGraph(), user=None)
+    async with client_for(app) as c:
+        assert (await c.get("/readyz")).status_code == 503  # 풀이 아직 없다
+        app.state.pool = GoodPool()
+        r = await c.get("/readyz")
+        assert r.status_code == 200 and r.json() == {"ok": True}
+        app.state.pool = BadPool()
+        r = await c.get("/readyz")
+        assert r.status_code == 503 and r.json() == {"ok": False} and "secret" not in r.text
