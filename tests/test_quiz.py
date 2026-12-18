@@ -1,0 +1,223 @@
+"""퀴즈 만들기·채점·API 테스트. 모델과 저장소는 가짜로 바꿔 끼운다."""
+
+import httpx
+import pytest
+
+from app.api.quiz import get_quiz_store
+from app.auth import User, current_user
+from app.config import get_settings
+from app.main import create_app
+from app.models import Models, get_models
+from app.quiz.service import QuizItem, grade, generate_quiz
+from tests.fakes import FakeModel
+from tests.test_chat_api import make_settings
+
+ME = User(id=1, login="tester-a")
+OTHER = User(id=2, login="tester-b")
+THREAD = "11111111-1111-1111-1111-111111111111"
+
+CHUNKS = [
+    {"chunk_id": 10, "day": 1, "title": "예시 강의", "page": 3, "content": "고양이는 포유류이다."},
+    {"chunk_id": 11, "day": 1, "title": "예시 강의", "page": 4, "content": "물은 섭씨 100도에서 끓는다."},
+]
+
+
+def choice(source=10, answer="가", choices=("가", "나", "다", "라")):
+    return {
+        "kind": "choice", "question": "예시 질문?", "choices": list(choices),
+        "answer": answer, "explanation": "예시 해설", "source_chunk_id": source,
+    }
+
+
+def short(source=11):
+    return {
+        "kind": "short", "question": "예시 단답?", "choices": [],
+        "answer": "100도", "explanation": "예시 해설", "source_chunk_id": source,
+    }
+
+
+def models(items=None, verdicts=None):
+    answer = FakeModel(structured={"QuizDraft": [{"items": items or []}]})
+    decision = FakeModel(structured={"Verdict": verdicts or [{"correct": True}]})
+    return Models(answer=answer, decision=decision)
+
+
+# ---------- 서비스 ----------
+
+
+async def test_drops_item_with_unknown_source():
+    m = models([choice(10), short(11), choice(source=99)])
+    items = await generate_quiz(CHUNKS, m)
+    assert len(items) == 2 and {i.source_chunk_id for i in items} == {10, 11}
+
+
+async def test_drops_choice_item_without_four_choices():
+    m = models([choice(choices=("가", "나", "다")), short()])
+    items = await generate_quiz(CHUNKS, m)
+    assert [i.kind for i in items] == ["short"]
+
+
+async def test_drops_choice_item_whose_answer_not_in_choices():
+    m = models([choice(answer="마"), short()])
+    items = await generate_quiz(CHUNKS, m)
+    assert [i.kind for i in items] == ["short"]
+
+
+def item(kind="choice"):
+    return QuizItem.model_validate(choice() if kind == "choice" else short())
+
+
+async def test_grade_choice_exact_match():
+    m = models()
+    assert await grade(item(), "  가 ", m) is True
+    assert await grade(item(), "나", m) is False
+    assert m.decision.count("Verdict") == 0
+
+
+async def test_grade_short_uses_decision_model():
+    m = models(verdicts=[{"correct": True}])
+    assert await grade(item("short"), "백도", m) is True
+    assert m.decision.count("Verdict") == 1
+
+
+async def test_grade_short_empty_answer_is_wrong_without_model_call():
+    m = models()
+    assert await grade(item("short"), "   ", m) is False
+    assert m.decision.count("Verdict") == 0
+
+
+# ---------- API ----------
+
+
+class FakeQuizStore:
+    def __init__(self, cited=True):
+        self.threads = {THREAD: 1}
+        self.cited = cited
+        self.quizzes = {}  # id -> dict
+        self.next_id = 1
+
+    async def owns_thread(self, user_id, thread_id):
+        return self.threads.get(thread_id) == user_id
+
+    async def has_lecture_sources(self, thread_id):
+        return self.cited
+
+    async def recent_chunks(self, thread_id, limit=8):
+        return CHUNKS
+
+    async def create_quiz(self, user_id, thread_id, items):
+        qid = self.next_id
+        self.next_id += 1
+        questions = [
+            {
+                "id": qid * 100 + n, "seq": n, "kind": i.kind, "question": i.question,
+                "choices": i.choices, "answer": i.answer, "explanation": i.explanation,
+                "source": {"day": 1, "title": "예시 강의", "page": 3},
+            }
+            for n, i in enumerate(items, 1)
+        ]
+        self.quizzes[qid] = {"user_id": user_id, "thread_id": thread_id, "score": None, "questions": questions}
+        return qid, questions
+
+    async def get_quiz(self, user_id, quiz_id):
+        q = self.quizzes.get(quiz_id)
+        return q if q and q["user_id"] == user_id else None
+
+    async def save_result(self, quiz_id, graded, score):
+        if self.quizzes[quiz_id]["score"] is not None:
+            return False
+        self.quizzes[quiz_id]["score"] = score
+        return True
+
+    async def list_quizzes(self, user_id):
+        return [
+            {"quiz_id": k, "thread_id": v["thread_id"], "title": "t", "created_at": "2026-12-18T00:00:00+00:00",
+             "score": v["score"], "total": len(v["questions"])}
+            for k, v in self.quizzes.items() if v["user_id"] == user_id
+        ]
+
+
+def build(store, m, user=ME):
+    settings = make_settings()
+    app = create_app(settings, with_lifespan=False)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_quiz_store] = lambda: store
+    app.dependency_overrides[get_models] = lambda: m
+    app.dependency_overrides[current_user] = lambda: user
+    return app
+
+
+def client_for(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+async def test_quiz_without_lecture_sources_is_409():
+    app = build(FakeQuizStore(cited=False), models([choice()]))
+    async with client_for(app) as c:
+        r = await c.post(f"/api/conversations/{THREAD}/quiz")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "강의자료를 근거로 한 답이 있어야 문제를 만들 수 있습니다."
+
+
+async def test_quiz_with_no_valid_items_is_502():
+    app = build(FakeQuizStore(), models([choice(source=99)]))
+    async with client_for(app) as c:
+        r = await c.post(f"/api/conversations/{THREAD}/quiz")
+    assert r.status_code == 502
+    assert r.json()["detail"] == "문제를 만들지 못했습니다. 다시 시도해 주세요."
+
+
+async def test_quiz_questions_hide_answers():
+    app = build(FakeQuizStore(), models([choice(), short()]))
+    async with client_for(app) as c:
+        r = await c.post(f"/api/conversations/{THREAD}/quiz")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["quiz_id"] and len(body["questions"]) == 2
+    for q in body["questions"]:
+        assert set(q) == {"id", "seq", "kind", "question", "choices"}
+
+
+async def make_quiz(c):
+    r = await c.post(f"/api/conversations/{THREAD}/quiz")
+    return r.json()
+
+
+async def test_submit_scores_and_returns_sources():
+    store = FakeQuizStore()
+    app = build(store, models([choice(), short()], verdicts=[{"correct": False}]))
+    async with client_for(app) as c:
+        quiz = await make_quiz(c)
+        q1, q2 = quiz["questions"]
+        r = await c.post(f"/api/quizzes/{quiz['quiz_id']}/submit", json={"answers": {str(q1["id"]): "가", str(q2["id"]): "몰라"}})
+        assert r.status_code == 200
+        body = r.json()
+        assert (body["score"], body["total"]) == (1, 2)
+        first = body["results"][0]
+        assert first["id"] == q1["id"] and first["is_correct"] is True
+        assert first["answer"] == "가" and first["explanation"] == "예시 해설"
+        assert first["source"] == {"day": 1, "title": "예시 강의", "page": 3}
+        assert body["results"][1]["is_correct"] is False
+        listing = await c.get("/api/quizzes")
+    assert listing.json()[0]["score"] == 1
+
+
+async def test_submit_twice_is_409():
+    app = build(FakeQuizStore(), models([choice()]))
+    async with client_for(app) as c:
+        quiz = await make_quiz(c)
+        url = f"/api/quizzes/{quiz['quiz_id']}/submit"
+        assert (await c.post(url, json={"answers": {}})).status_code == 200
+        assert (await c.post(url, json={"answers": {}})).status_code == 409
+
+
+async def test_other_users_quiz_is_404():
+    store = FakeQuizStore()
+    m = models([choice()])
+    async with client_for(build(store, m)) as c:
+        quiz = await make_quiz(c)
+    async with client_for(build(store, m, user=OTHER)) as c:
+        r = await c.post(f"/api/quizzes/{quiz['quiz_id']}/submit", json={"answers": {}})
+        assert r.status_code == 404
+        assert (await c.get("/api/quizzes")).json() == []
+        assert (await c.post(f"/api/conversations/{THREAD}/quiz")).status_code == 404
