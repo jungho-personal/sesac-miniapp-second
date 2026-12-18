@@ -1,0 +1,229 @@
+"""대화 API 와 SSE 스트리밍 테스트. 그래프와 저장소는 가짜로 바꿔 끼운다."""
+
+import json
+import uuid
+
+import httpx
+import pytest
+
+from app.api.chat import ERROR_MESSAGE, get_answer_stream, get_store
+from app.auth import User, current_user
+from app.config import Settings, get_settings
+from app.main import create_app
+
+SECRET = "x" * 40
+ME = User(id=1, login="tester-a")
+
+
+def make_settings(**kw) -> Settings:
+    base = dict(
+        database_url="postgresql://fake/fake",
+        upstage_api_key="fake",
+        anthropic_api_key="fake",
+        jwt_secret=SECRET,
+        answer_model="fake",
+        embed_passage_model="fake",
+        embed_query_model="fake",
+    )
+    base.update(kw)
+    return Settings(_env_file=None, **base)
+
+
+class FakeStore:
+    def __init__(self):
+        self.convs = {}  # thread_id -> user_id
+        self.messages = []  # dict
+        self.titles = {}
+        self.usage = {}
+
+    async def list_conversations(self, user_id):
+        return [
+            {"thread_id": t, "title": self.titles.get(t, ""), "updated_at": "2026-12-18T00:00:00+00:00"}
+            for t, u in self.convs.items()
+            if u == user_id
+        ]
+
+    async def create_conversation(self, user_id):
+        t = str(uuid.uuid4())
+        self.convs[t] = user_id
+        return t
+
+    async def owns(self, user_id, thread_id):
+        return self.convs.get(thread_id) == user_id
+
+    async def list_messages(self, thread_id):
+        return [m for m in self.messages if m["thread_id"] == thread_id]
+
+    async def add_message(self, thread_id, role, content, sources=None, route=None):
+        self.messages.append(
+            dict(id=len(self.messages) + 1, thread_id=thread_id, role=role, content=content, sources=sources, route=route)
+        )
+        return len(self.messages)
+
+    async def set_title_if_empty(self, thread_id, title):
+        self.titles.setdefault(thread_id, title)
+
+    async def touch(self, thread_id):
+        pass
+
+    async def questions_today(self, user_id):
+        return self.usage.get(user_id, 0)
+
+    async def count_question(self, user_id):
+        self.usage[user_id] = self.usage.get(user_id, 0) + 1
+
+    async def has_lecture_sources(self, thread_id):
+        return any(
+            m["role"] == "assistant" and (m["sources"] or {}).get("cited")
+            for m in self.messages
+            if m["thread_id"] == thread_id
+        )
+
+
+CITED = [{"n": 1, "chunk_id": 7, "day": 3, "title": "t", "page": 2, "excerpt": "e"}]
+
+
+class FakeGraph:
+    def __init__(self, fail=False):
+        self.fail = fail
+        self.calls = []
+
+    def __call__(self, thread_id, question):
+        self.calls.append((thread_id, question))
+        return self._gen()
+
+    async def _gen(self):
+        yield {"type": "route", "route": "lecture_qa"}
+        yield {"type": "token", "text": "안녕"}
+        if self.fail:
+            raise RuntimeError("boom")
+        yield {"type": "token", "text": "하세요"}
+        yield {"type": "final", "answer": "안녕하세요", "cited": CITED, "web": [], "route": "lecture_qa"}
+
+
+def build(store, graph, limit=100, user=ME):
+    settings = make_settings(daily_question_limit=limit)
+    app = create_app(settings, with_lifespan=False)
+    app.dependency_overrides[get_settings] = lambda: settings
+    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_answer_stream] = lambda: graph
+    if user:
+        app.dependency_overrides[current_user] = lambda: user
+    return app
+
+
+def client_for(app):
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+
+
+def parse_sse(text):
+    events = []
+    for block in text.split("\n\n"):
+        if not block.strip():
+            continue
+        name, data = None, None
+        for line in block.split("\n"):
+            if line.startswith("event: "):
+                name = line[7:]
+            elif line.startswith("data: "):
+                data = json.loads(line[6:])
+        events.append((name, data))
+    return events
+
+
+async def new_thread(store, user_id=1):
+    return await store.create_conversation(user_id)
+
+
+async def test_healthz_needs_no_token():
+    app = build(FakeStore(), FakeGraph(), user=None)
+    async with client_for(app) as c:
+        r = await c.get("/healthz")
+    assert r.status_code == 200 and r.json() == {"ok": True}
+
+
+async def test_conversations_need_token():
+    app = build(FakeStore(), FakeGraph(), user=None)
+    async with client_for(app) as c:
+        r = await c.get("/api/conversations")
+    assert r.status_code == 401
+
+
+async def test_other_users_thread_is_404():
+    store, graph = FakeStore(), FakeGraph()
+    other = await store.create_conversation(999)
+    async with client_for(build(store, graph)) as c:
+        r1 = await c.get(f"/api/conversations/{other}/messages")
+        r2 = await c.post(f"/api/conversations/{other}/messages", json={"content": "hi"})
+        r3 = await c.get("/api/conversations/not-a-uuid/messages")
+    assert r1.status_code == r2.status_code == r3.status_code == 404
+    assert graph.calls == []
+
+
+@pytest.mark.parametrize("content", ["   \n", "가" * 2001])
+async def test_invalid_question_is_400(content):
+    store, graph = FakeStore(), FakeGraph()
+    t = await new_thread(store)
+    async with client_for(build(store, graph)) as c:
+        r = await c.post(f"/api/conversations/{t}/messages", json={"content": content})
+    assert r.status_code == 400
+    assert r.json() == {"detail": "질문은 1자 이상 2,000자 이하로 적어 주세요."}
+    assert graph.calls == []
+
+
+async def test_stream_event_order():
+    store, graph = FakeStore(), FakeGraph()
+    t = await new_thread(store)
+    async with client_for(build(store, graph)) as c:
+        r = await c.post(f"/api/conversations/{t}/messages", json={"content": "질문"})
+    assert r.headers["content-type"].startswith("text/event-stream")
+    assert r.headers["cache-control"] == "no-cache"
+    names = [n for n, _ in parse_sse(r.text)]
+    assert names == ["route", "token", "token", "sources", "done"]
+    events = dict(parse_sse(r.text))
+    assert events["done"]["can_quiz"] is True
+    assert events["sources"]["cited"] == CITED
+
+
+async def test_message_saved_after_done():
+    store, graph = FakeStore(), FakeGraph()
+    t = await new_thread(store)
+    async with client_for(build(store, graph)) as c:
+        await c.post(f"/api/conversations/{t}/messages", json={"content": "질문"})
+        r = await c.get(f"/api/conversations/{t}/messages")
+    assert [m["role"] for m in store.messages] == ["user", "assistant"]
+    assert store.messages[1]["sources"] == {"cited": CITED, "web": []}
+    assert store.usage[1] == 1 and store.titles[t] == "질문"
+    assert r.json()[1]["sources"]["cited"] == CITED
+
+
+async def test_model_failure_emits_error_event_and_does_not_count():
+    store, graph = FakeStore(), FakeGraph(fail=True)
+    t = await new_thread(store)
+    async with client_for(build(store, graph)) as c:
+        r = await c.post(f"/api/conversations/{t}/messages", json={"content": "질문"})
+    events = parse_sse(r.text)
+    assert events[-1] == ("error", {"message": ERROR_MESSAGE})
+    assert ERROR_MESSAGE == "답변을 만드는 중 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요."
+    assert [n for n, _ in events].count("error") == 1
+    assert store.usage.get(1, 0) == 0
+    assert [m["role"] for m in store.messages] == ["user"]
+
+
+async def test_daily_limit_is_429():
+    store, graph = FakeStore(), FakeGraph()
+    t = await new_thread(store)
+    async with client_for(build(store, graph, limit=1)) as c:
+        first = await c.post(f"/api/conversations/{t}/messages", json={"content": "하나"})
+        second = await c.post(f"/api/conversations/{t}/messages", json={"content": "둘"})
+    assert first.status_code == 200
+    assert second.status_code == 429
+    assert second.json() == {"detail": "오늘 질문 횟수를 모두 썼습니다. 내일 다시 이용해 주세요."}
+    assert len(graph.calls) == 1
+
+
+async def test_csp_header_present():
+    app = build(FakeStore(), FakeGraph(), user=None)
+    async with client_for(app) as c:
+        r = await c.get("/healthz")
+    assert r.headers["content-security-policy"] == "frame-ancestors 'self'"
