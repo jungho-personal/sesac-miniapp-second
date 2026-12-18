@@ -221,3 +221,30 @@ async def test_other_users_quiz_is_404():
         assert r.status_code == 404
         assert (await c.get("/api/quizzes")).json() == []
         assert (await c.post(f"/api/conversations/{THREAD}/quiz")).status_code == 404
+
+
+def test_draft_schema_names_item_fields():
+    """모델에 주는 출력 형식에 문항의 필드 이름이 들어 있어야, 모델이 다른 이름을 지어내지 않는다."""
+    from app.quiz.service import QuizDraft
+
+    schema = QuizDraft.model_json_schema()
+    item = schema["$defs"][schema["properties"]["items"]["items"]["$ref"].split("/")[-1]]
+    assert set(item["required"]) >= {"kind", "question", "choices", "answer", "explanation", "source_chunk_id"}
+    assert item["properties"]["kind"]["enum"] == ["choice", "short"]
+
+
+def test_choices_are_shuffled_but_answer_kept():
+    """모델은 정답을 첫 보기에 두는 버릇이 있어, 보기 순서를 섞는다."""
+    import random
+
+    from app.quiz.service import QuizItem, shuffle_choices
+
+    item = QuizItem(kind="choice", question="물음", choices=["가", "나", "다", "라"], answer="가",
+                    explanation="풀이", source_chunk_id=1)
+    orders = {tuple(shuffle_choices(item, random.Random(seed)).choices) for seed in range(20)}
+    assert len(orders) > 1
+    for seed in range(20):
+        out = shuffle_choices(item, random.Random(seed))
+        assert sorted(out.choices) == ["가", "나", "다", "라"] and out.answer == "가"
+    short = QuizItem(kind="short", question="물음", answer="답", explanation="풀이", source_chunk_id=1)
+    assert shuffle_choices(short, random.Random(0)) == short
