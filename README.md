@@ -241,3 +241,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 배포 준비와 Railway 서비스 생성 | `Dockerfile`, `railway.toml`, `.dockerignore` | 서버용 Docker 이미지 설정(앱과 화면만 포함, 서버 한 대), Railway 빌드와 상태 확인 설정 추가. 운영 스키마 `review` 에 표를 만들고 강의 파일 12개(청크 308개)를 적재 |
 | 2026-12-18 | Railway 변수와 OAuth 설정을 마쳤으니 배포 | `AGENTS.md` | Railway 의 review-helper 서비스에 배포하고 공개 주소에서 상태 확인(200), 토큰 없는 API 접근 차단(401), 문서 화면 비공개(404), 보안 헤더를 확인. README 에 공개 주소 기록 |
 | 2026-12-18 | 운영 DB 주소를 내부망으로 변경, GitHub 에 푸시하면 운영에 반영되게 설정 | `app/api/chat.py`, `railway.toml`, `tests/test_chat_api.py`, `AGENTS.md` | Railway 의 DB 주소를 내부망 주소로 교체, 서비스에 GitHub 저장소의 작업 브랜치를 연결해 푸시하면 자동 배포, DB 연결까지 확인하는 `/readyz` 를 추가하고 배포 상태 확인 경로로 지정 |
+| 2026-12-18 | 작업 브랜치를 main 에 합치고, 시험 푸시로 재빌드 확인 | `AGENTS.md` | `feature/review-helper` 를 `main` 에 합치고 Railway 배포 브랜치를 `main` 으로 변경, 배포 방식과 브랜치 규칙을 문서에 반영 |
