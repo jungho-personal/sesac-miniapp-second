@@ -26,10 +26,14 @@ class Settings(BaseSettings):
     lecture_dir: str = ""
     frame_ancestors: str = "'self'"
     daily_question_limit: int = 100
-    min_similarity: float = 0.3
+    # 아래 네 값은 골든셋 평가(2026-12-18, 12문항)로 정했다. README 의 "평가 결과" 참고.
+    # 강의 안 질문의 유사도는 0.60 이상, 강의 밖 질문은 0.48 이하였다.
+    min_similarity: float = 0.55
     use_hybrid: bool = True
     use_rerank: bool = True
-    use_section_expand: bool = True
+    # 섹션 확장은 문서 수를 4개에서 11개로 늘려 Context Precision 을 0.93 에서 0.42 로 떨어뜨렸고
+    # 정답률은 올리지 못했다. 다만 골든셋 문항이 한 쪽에서 나온 것이라 확장에 불리한 평가였다.
+    use_section_expand: bool = False
 
     @field_validator("db_schema")
     @classmethod

@@ -40,6 +40,7 @@
 - 인덱싱: `uv run python -m indexing.run` (`--dry-run`, `--only <파일>`, `--rebuild`, `--include-notices`)
 - 허용 목록: `uv run python -m indexing.allow add|remove|list <GitHub 아이디>`
 - 가입: `.env` 의 `INVITE_CODE`(초대 코드, 비우면 꺼짐)와 `ADMIN_LOGINS`(관리자 아이디, 쉼표 구분). 초대 코드 값은 코드, 문서, 답에 적지 않는다
+- 평가: `uv run python -m eval.run_eval` (`--no-judge` 는 무료, 판사 평가는 설정 하나에 2~4달러. 긴 유료 실행은 중간 저장과 `--resume` 을 쓴다)
 - 로컬 서버: `uv run python dev_server.py` (Windows 에서 `uvicorn` 을 직접 실행하면 DB 비동기 연결이 실패한다)
 
 ## 일하는 방식
@@ -49,6 +50,6 @@
 - 설계나 계획과 다르게 정한 것은 설계 문서에 반영한다
 
 ## 현재 상태 (2026-12-18)
-- 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색
-- 남은 것(계획의 Task 번호): 13 골든셋 평가 → 배포 전 검토 → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
+- 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색, 골든셋 평가(결과는 README 의 "평가 결과")
+- 남은 것(계획의 Task 번호): 배포 전 검토 → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
 - 알려진 점: 웹 검색 도구는 기본 버전(`web_search_20250305`)을 쓴다(최신 버전은 느리고 출처가 붙지 않았다). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다(허용 목록에는 없다)

@@ -23,3 +23,12 @@ def test_empty_env_value_falls_back_to_default(monkeypatch):
     monkeypatch.setenv("DAILY_QUESTION_LIMIT", "")
     s = Settings(_env_file=None, **BASE)
     assert s.db_schema == "review_dev" and s.daily_question_limit == 100
+
+
+def test_defaults_follow_golden_set_evaluation():
+    """골든셋 평가(2026-12-18)로 정한 기본값: 하이브리드와 리랭킹은 켜고, 섹션 확장은 끈다."""
+    from tests.test_auth import make_settings
+
+    s = make_settings()
+    assert (s.use_hybrid, s.use_rerank, s.use_section_expand) == (True, True, False)
+    assert s.min_similarity == 0.55

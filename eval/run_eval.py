@@ -51,8 +51,20 @@ def doc_hit(expected_doc: str | None, cited: list[dict]) -> bool | None:
     return False
 
 
+async def with_retry(fn, attempts: int = 3, delay: float = 5.0):
+    """일시적인 연결 오류에 대비해 몇 번 다시 시도한다."""
+    for i in range(attempts):
+        try:
+            return await fn()
+        except Exception:
+            if i == attempts - 1:
+                raise
+            await asyncio.sleep(delay * (i + 1))
+
+
 def summarize(rows: list[dict]) -> dict:
-    out = {}
+    out = {"failed_items": sum(1 for r in rows if r.get("error"))}
+    rows = [r for r in rows if not r.get("error")]
     scoped = [r for r in rows if r["in_scope"]]
     for m in METRICS:
         vals = [r["scores"].get(m) for r in scoped if r["scores"].get(m) is not None]
@@ -131,10 +143,20 @@ async def run_variant(name: str, items: list[dict], base: Settings, pool, models
     factories = _metrics(judge) if judge else None
 
     async def one(item: dict) -> dict:
-        out = await graph.ainvoke(
-            {"messages": [HumanMessage(item["question"])]},
-            {"configurable": {"thread_id": f"eval-{name}-{item['id']}"}},
-        )
+        tries = iter(range(99))
+
+        async def ask():
+            # 다시 시도할 때는 대화 기록이 겹치지 않게 새 대화로 묻는다
+            return await graph.ainvoke(
+                {"messages": [HumanMessage(item["question"])]},
+                {"configurable": {"thread_id": f"eval-{name}-{item['id']}-{next(tries)}"}},
+            )
+
+        try:
+            out = await with_retry(ask)
+        except Exception as e:  # 한 문항이 끝내 실패해도 평가 전체를 멈추지 않는다
+            return {"id": item["id"], "in_scope": item["in_scope"], "question": item["question"],
+                    "error": type(e).__name__, "scores": {}, "reasons": {}, "cost": 0.0, "hit": None}
         docs = out.get("documents") or []
         picked = set(out.get("picked") or [])
         row = {
@@ -189,21 +211,29 @@ async def amain(args) -> int:
 
         judge = AnthropicModel(model=settings.judge_model, api_key=settings.anthropic_api_key)
 
+    RESULTS.mkdir(exist_ok=True)
+    path = Path(args.resume) if args.resume else RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}.json"
+    detail, summary = {}, {}
+    if args.resume and path.exists():
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        detail, summary = saved["detail"], saved["summary"]
+
     pool = async_pool(settings)
     await pool.open()
-    detail, summary = {}, {}
     try:
         for name in names:
+            if name in detail:
+                print(f"{name}: 저장된 결과를 씁니다", flush=True)
+                continue
             rows = await run_variant(name, items, settings, pool, get_models(), judge)
             detail[name], summary[name] = rows, summarize(rows)
-            print(f"{name}: {len(rows)}문항 완료, 판사 비용 약 ${sum(r['cost'] for r in rows):.2f}", flush=True)
+            # 설정 하나가 끝날 때마다 저장한다. 중간에 끊겨도 --resume 으로 이어 간다.
+            path.write_text(json.dumps({"judge": settings.judge_model if judge else None, "summary": summary,
+                                        "detail": detail}, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"{name}: {len(rows)}문항 완료(실패 {summary[name]['failed_items']}), "
+                  f"판사 비용 약 ${sum(r['cost'] for r in rows):.2f} → {path}", flush=True)
     finally:
         await pool.close()
-
-    RESULTS.mkdir(exist_ok=True)
-    path = RESULTS / f"{datetime.now():%Y%m%d-%H%M%S}.json"
-    path.write_text(json.dumps({"judge": settings.judge_model if judge else None, "summary": summary, "detail": detail},
-                               ensure_ascii=False, indent=2), encoding="utf-8")
     print()
     _print_table(summary)
     print(f"\n문항별 결과: {path}")
@@ -215,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--variants", help="쉼표로 구분한 변형 이름. 비우면 전부")
     ap.add_argument("--limit", type=int, default=0, help="앞에서부터 N문항만")
     ap.add_argument("--golden", help="골든셋 파일. 비우면 eval/golden.json")
+    ap.add_argument("--resume", help="이어서 채울 결과 파일. 이미 끝난 변형은 건너뛴다")
     ap.add_argument("--no-judge", action="store_true", help="판사 모델 없이 검색 적중과 거절만 잰다(비용 없음)")
     args = ap.parse_args(argv)
     if sys.platform == "win32":

@@ -41,3 +41,31 @@ def test_pick_spread_takes_from_every_file_first():
     out = pick_spread(rows, 4, random.Random(1))
     assert len(out) == 4 and {r[0] for r in out} == {"a.pdf", "b.pdf", "c.pdf"}
     assert len(pick_spread(rows, 99, random.Random(1))) == 11
+
+
+async def test_with_retry_retries_then_gives_up():
+    from eval.run_eval import with_retry
+
+    calls = []
+
+    async def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ConnectionError("끊김")
+        return "ok"
+
+    assert await with_retry(flaky, attempts=3, delay=0) == "ok" and len(calls) == 3
+
+    async def dead():
+        raise ConnectionError("끊김")
+
+    import pytest
+    with pytest.raises(ConnectionError):
+        await with_retry(dead, attempts=2, delay=0)
+
+
+def test_summarize_skips_failed_rows():
+    rows = [{"in_scope": True, "scores": {"faithfulness": 1.0}, "hit": True},
+            {"in_scope": True, "error": "ConnectionError", "scores": {}, "hit": None}]
+    out = summarize(rows)
+    assert out["faithfulness"] == 1.0 and out["failed_items"] == 1
