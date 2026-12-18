@@ -66,11 +66,14 @@ class FakeStore:
     async def touch(self, thread_id):
         pass
 
-    async def questions_today(self, user_id):
-        return self.usage.get(user_id, 0)
-
-    async def count_question(self, user_id):
+    async def reserve_question(self, user_id, limit):
+        if self.usage.get(user_id, 0) >= limit:
+            return False
         self.usage[user_id] = self.usage.get(user_id, 0) + 1
+        return True
+
+    async def refund_question(self, user_id):
+        self.usage[user_id] = max(0, self.usage.get(user_id, 0) - 1)
 
     async def has_lecture_sources(self, thread_id):
         return any(
@@ -242,3 +245,27 @@ async def test_static_js_served():
     async with client_for(app) as c:
         r = await c.get("/static/app.js")
     assert r.status_code == 200 and "review-auth" in r.text
+
+
+async def test_question_is_counted_when_accepted_not_when_finished():
+    """한도는 질문을 받는 순간 차감한다. 답이 끝날 때 세면 동시에 보낸 요청이 모두 통과한다."""
+    store = FakeStore()
+    t = await new_thread(store)
+    seen = []
+
+    async def graph(thread_id, question):
+        seen.append(store.usage.get(1, 0))  # 답을 만들기 시작할 때 이미 차감돼 있어야 한다
+        yield {"type": "final", "answer": "답", "cited": [], "web": [], "route": "other"}
+
+    async with client_for(build(store, graph, limit=1)) as c:
+        r = await c.post(f"/api/conversations/{t}/messages", json={"content": "하나"})
+    assert r.status_code == 200 and seen == [1] and store.usage[1] == 1
+
+
+async def test_docs_are_not_public():
+    app = build(FakeStore(), FakeGraph(), user=None)
+    async with client_for(app) as c:
+        assert (await c.get("/docs")).status_code == 404
+        assert (await c.get("/openapi.json")).status_code == 404
+        r = await c.get("/healthz")
+    assert r.headers["x-content-type-options"] == "nosniff"

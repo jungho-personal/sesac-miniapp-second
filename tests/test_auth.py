@@ -15,6 +15,7 @@ from app import auth
 from app.config import Settings, get_settings
 
 SECRET = "x" * 40
+GITHUB_ID = 4242
 
 
 def make_settings(**kw) -> Settings:
@@ -56,7 +57,7 @@ def client(settings):
 @pytest.fixture(autouse=True)
 def _active(monkeypatch):
     # 토큰 확인 때의 "아직 허용된 사용자인가" 검사는 DB 를 쓰므로 기본으로 통과시킨다
-    async def yes(request, login):
+    async def yes(request, user):
         return True
 
     monkeypatch.setattr(auth, "still_allowed", yes)
@@ -131,7 +132,7 @@ def _valid_state(client) -> str:
 
 
 def test_callback_not_allowed_is_403(client, monkeypatch):
-    async def deny(conn, login):
+    async def deny(conn, login, github_id):
         return "unknown"
 
     monkeypatch.setattr(auth, "login_status", deny)
@@ -143,7 +144,7 @@ def test_callback_not_allowed_is_403(client, monkeypatch):
 
 
 def test_callback_allowed_returns_postmessage_page(client, monkeypatch, settings):
-    async def allow(conn, login):
+    async def allow(conn, login, github_id):
         return "allowed"
 
     async def save(conn, github_id, login):
@@ -174,18 +175,33 @@ def test_callback_github_failure_is_502(client):
 
 
 @pytest.mark.db
-async def test_is_allowed_case_insensitive():
+async def _db():
     from app.db.conn import async_pool
 
-    pool = async_pool()
+    pool = async_pool(max_size=1)
     await pool.open()
+    return pool
+
+
+@pytest.mark.db
+async def test_login_status_binds_github_id_and_survives_rename():
+    """허용·차단은 바뀌지 않는 GitHub 번호에 묶인다. 아이디를 바꿔도 따라간다."""
+    pool = await _db()
     try:
         async with pool.connection() as conn:
-            await conn.execute("INSERT INTO allowed_logins (login) VALUES ('tester-a') ON CONFLICT DO NOTHING")
+            await conn.execute("DELETE FROM allowed_logins WHERE login LIKE 'zz-id-%'")
+            await conn.execute("INSERT INTO allowed_logins (login) VALUES ('zz-id-a')")
             try:
-                assert await auth.is_allowed(conn, "Tester-A") is True
+                assert await auth.login_status(conn, "ZZ-ID-A", -501) == "allowed"  # 직접 추가한 줄에 번호가 묶인다
+                assert await auth.login_status(conn, "zz-id-a", -502) == "taken"  # 같은 이름의 다른 사람
+                assert await auth.login_status(conn, "zz-id-renamed", -501) == "allowed"  # 이름을 바꾼 본인
+                await auth.set_blocked(conn, "zz-id-renamed", True)
+                assert await auth.login_status(conn, "zz-id-again", -501) == "blocked"  # 차단 뒤 이름을 또 바꿈
+                assert await auth.login_status(conn, "zz-id-new", -503) == "unknown"
+                await auth.add_allowed(conn, "zz-id-new", "invite", -503)
+                assert await auth.login_status(conn, "zz-id-new", -503) == "allowed"
             finally:
-                await conn.execute("DELETE FROM allowed_logins WHERE login = 'tester-a'")
+                await conn.execute("DELETE FROM allowed_logins WHERE login LIKE 'zz-id-%'")
     finally:
         await pool.close()
 
@@ -206,7 +222,7 @@ def invite_client():
 
 
 def _status(monkeypatch, value):
-    async def status(conn, login):
+    async def status(conn, login, github_id):
         return value
 
     monkeypatch.setattr(auth, "login_status", status)
@@ -241,8 +257,8 @@ def test_right_code_registers_and_logs_in(invite_client, monkeypatch):
     _status(monkeypatch, "unknown")
     added = []
 
-    async def add(conn, login, via):
-        added.append((login, via))
+    async def add(conn, login, via, github_id):
+        added.append((login, via, github_id))
 
     async def save(conn, github_id, login):
         return auth.User(id=9, login=login)
@@ -251,7 +267,7 @@ def test_right_code_registers_and_logs_in(invite_client, monkeypatch):
     monkeypatch.setattr(auth, "upsert_user", save)
     r = _post(c, _ticket(_callback(c).text), f"  {CODE} ")
     assert r.status_code == 200 and "review-auth" in r.text
-    assert added == [("tester-a", "invite")]
+    assert added == [("tester-a", "invite", GITHUB_ID)]
     token = r.text.split('"token": "')[1].split('"')[0]
     assert auth.decode_access_token(token, s).login == "Tester-A"
 
@@ -261,7 +277,7 @@ def test_wrong_code_is_403_and_not_registered(invite_client, monkeypatch):
     _status(monkeypatch, "unknown")
     added = []
 
-    async def add(conn, login, via):
+    async def add(conn, login, via, github_id):
         added.append(login)
 
     monkeypatch.setattr(auth, "add_allowed", add)
@@ -303,7 +319,7 @@ def test_no_invite_form_when_code_not_set(client, monkeypatch):
 
 
 def test_token_of_removed_user_is_401(client, settings, monkeypatch):
-    async def no(request, login):
+    async def no(request, user):
         return False
 
     monkeypatch.setattr(auth, "still_allowed", no)
@@ -317,3 +333,24 @@ def test_me_reports_admin(invite_client):
     other = auth.issue_token(auth.User(id=2, login="tester-a"), s)
     assert c.get("/api/me", headers=bearer(admin)).json() == {"login": "boss-a", "is_admin": True}
     assert c.get("/api/me", headers=bearer(other)).json()["is_admin"] is False
+
+
+def test_attempts_are_recorded_before_any_wait():
+    """시도는 DB 를 기다리기 전에 바로 기록한다. 그래야 동시에 보낸 요청도 한도에 걸린다."""
+    auth._attempts.clear()
+    results = [auth.register_attempt(77) for _ in range(auth.MAX_INVITE_ATTEMPTS + 3)]
+    assert results == [True] * auth.MAX_INVITE_ATTEMPTS + [False] * 3
+    assert auth.register_attempt(78) is True  # 다른 사람은 따로 센다
+
+
+def test_short_invite_code_is_rejected_without_echoing_it():
+    with pytest.raises(Exception) as e:
+        make_settings(invite_code="short-1")
+    assert "short-1" not in str(e.value)
+    assert make_settings(invite_code="").invite_code == ""  # 비우면 기능을 끈다
+
+
+def test_bad_secret_is_not_echoed_in_error():
+    with pytest.raises(Exception) as e:
+        make_settings(jwt_secret="too-short-secret")
+    assert "too-short-secret" not in str(e.value)

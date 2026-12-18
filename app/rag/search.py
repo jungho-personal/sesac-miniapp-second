@@ -100,30 +100,39 @@ async def expand_sections(conn, docs: list[Doc], budget: int = EXPAND_BUDGET) ->
     return sorted(picked.values(), key=lambda d: (d.document_id, d.page, d.chunk_id))
 
 
-async def retrieve(conn, question: str, day: int | None, models, settings: Settings) -> Retrieved:
-    from app.rag.embed import aembed_query
-    from app.rag.rerank import rerank
+async def retrieve(pool, question: str, day: int | None, models, settings: Settings) -> Retrieved:
+    """검색 전체. DB 연결은 SQL 을 돌릴 때만 빌린다.
 
-    qvec = await aembed_query(question)
-    by_vector = await vector_search(conn, qvec, CANDIDATES, day)
+    임베딩과 리랭킹은 몇 초씩 걸리는 외부 호출이라, 그동안 연결을 쥐고 있으면
+    동시에 질문하는 사람이 몇 명만 돼도 연결 풀이 바닥난다.
+    """
+    from app.rag import embed, rerank as rerank_mod
+
+    qvec = await embed.aembed_query(question)
+    async with pool.connection() as conn:
+        by_vector = await vector_search(conn, qvec, CANDIDATES, day)
+        by_keyword = await keyword_search(conn, question, CANDIDATES, day) if settings.use_hybrid else []
     top_similarity = by_vector[0].score if by_vector else 0.0
-    pool = {d.chunk_id: d for d in by_vector}
+    found = {d.chunk_id: d for d in by_vector}
 
     if settings.use_hybrid:
-        by_keyword = await keyword_search(conn, question, CANDIDATES, day)
         for d in by_keyword:
-            pool.setdefault(d.chunk_id, d)
+            found.setdefault(d.chunk_id, d)
         order = [i for i, _ in rrf([[d.chunk_id for d in by_vector], [d.chunk_id for d in by_keyword]])]
     else:
         order = [d.chunk_id for d in by_vector]
-    candidates = [pool[i] for i in order[:MERGED]]
+    candidates = [found[i] for i in order[:MERGED]]
 
     if settings.use_rerank:
-        cited = await rerank(question, candidates, models.decision, TOP_N)
+        cited = await rerank_mod.rerank(question, candidates, models.decision, TOP_N)
     else:
         cited = candidates[:TOP_N]
 
-    docs = await expand_sections(conn, cited) if settings.use_section_expand else list(cited)
+    if settings.use_section_expand:
+        async with pool.connection() as conn:
+            docs = await expand_sections(conn, cited)
+    else:
+        docs = list(cited)
     return Retrieved(docs=docs, cited=cited, top_similarity=top_similarity)
 
 

@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS {allowed_logins} (
 ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS blocked boolean NOT NULL DEFAULT false;
 ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS via text NOT NULL DEFAULT 'manual';
 ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS github_id bigint;
+CREATE UNIQUE INDEX IF NOT EXISTS allowed_logins_github_id_idx ON {allowed_logins} (github_id) WHERE github_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS {documents} (
     id serial PRIMARY KEY,
     file_name text NOT NULL,

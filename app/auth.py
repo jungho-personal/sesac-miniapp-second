@@ -30,7 +30,7 @@ MAX_INVITE_ATTEMPTS = 5  # 한 사람이 INVITE_MINUTES 동안 틀릴 수 있는
 ALLOWED_CACHE_SECONDS = 30
 
 _attempts: dict[int, list[float]] = {}  # github_id -> 틀린 시각들 (서버 한 대 기준)
-_allowed_cache: dict[str, tuple[float, bool]] = {}  # login -> (만료 시각, 허용 여부)
+_allowed_cache: dict[int, tuple[float, bool]] = {}  # users.id -> (만료 시각, 허용 여부)
 
 router = APIRouter()
 
@@ -78,21 +78,26 @@ def _login_required() -> HTTPException:
     return HTTPException(status_code=401, detail="로그인이 필요합니다.")
 
 
-async def still_allowed(request: Request, login: str) -> bool:
-    """토큰을 받은 뒤 차단되거나 목록에서 빠진 사람을 걸러 낸다. 결과는 잠깐 기억해 둔다."""
-    key = login.lower()
-    hit = _allowed_cache.get(key)
+async def still_allowed(request: Request, user: User) -> bool:
+    """토큰을 받은 뒤 차단되거나 목록에서 빠진 사람을 걸러 낸다. 결과는 잠깐 기억해 둔다.
+
+    토큰에 적힌 아이디가 아니라 사용자 번호로 확인한다(GitHub 아이디는 바꿀 수 있다).
+    """
+    hit = _allowed_cache.get(user.id)
     now = time.monotonic()
     if hit and hit[0] > now:
         return hit[1]
     async with request.app.state.pool.connection() as conn:
-        ok = await is_allowed(conn, key)
-    _allowed_cache[key] = (now + ALLOWED_CACHE_SECONDS, ok)
+        ok = await user_allowed(conn, user.id)
+    if len(_allowed_cache) > 5000:
+        _allowed_cache.clear()
+    _allowed_cache[user.id] = (now + ALLOWED_CACHE_SECONDS, ok)
     return ok
 
 
-def forget_allowed(login: str) -> None:
-    _allowed_cache.pop(login.lower(), None)
+def forget_allowed() -> None:
+    """차단이나 해제가 바로 적용되게 기억해 둔 결과를 버린다."""
+    _allowed_cache.clear()
 
 
 async def current_user(request: Request, settings: Settings = Depends(get_settings)) -> User:
@@ -104,7 +109,7 @@ async def current_user(request: Request, settings: Settings = Depends(get_settin
         user = decode_access_token(token.strip(), settings)
     except (jwt.InvalidTokenError, KeyError, ValueError):
         raise _login_required() from None
-    if not await still_allowed(request, user.login):
+    if not await still_allowed(request, user):
         raise _login_required()
     return user
 
@@ -130,23 +135,50 @@ def get_pool(request: Request):
     return request.app.state.pool
 
 
-async def login_status(conn, login: str) -> str:
-    """'allowed', 'blocked', 'unknown' 가운데 하나."""
-    cur = await conn.execute("SELECT blocked FROM allowed_logins WHERE login = %s", (login.lower(),))
+async def login_status(conn, login: str, github_id: int) -> str:
+    """'allowed', 'blocked', 'unknown', 'taken' 가운데 하나.
+
+    GitHub 아이디는 바꿀 수 있고 버려진 아이디는 남이 가져갈 수 있다. 그래서 허용과 차단은
+    바뀌지 않는 GitHub 번호에 묶는다. 로컬 명령으로 아이디만 넣은 줄은 첫 로그인 때 번호를 묶는다.
+    """
+    key = login.lower()
+    cur = await conn.execute("SELECT login, blocked FROM allowed_logins WHERE github_id = %s", (github_id,))
+    row = await cur.fetchone()
+    if row is not None:
+        if row[0] != key:  # 본인이 아이디를 바꿨다. 목록의 이름도 따라 바꾼다(그 이름을 쓰는 줄이 없을 때만)
+            await conn.execute(
+                "UPDATE allowed_logins SET login = %s WHERE github_id = %s "
+                "AND NOT EXISTS (SELECT 1 FROM allowed_logins WHERE login = %s)",
+                (key, github_id, key),
+            )
+        return "blocked" if row[1] else "allowed"
+    cur = await conn.execute("SELECT github_id, blocked FROM allowed_logins WHERE login = %s", (key,))
     row = await cur.fetchone()
     if row is None:
         return "unknown"
-    return "blocked" if row[0] else "allowed"
+    if row[0] is None:
+        await conn.execute(
+            "UPDATE allowed_logins SET github_id = %s WHERE login = %s AND github_id IS NULL", (github_id, key)
+        )
+        return "blocked" if row[1] else "allowed"
+    return "taken"  # 같은 이름이 다른 사람의 번호에 묶여 있다. 초대 코드로도 들이지 않는다
 
 
-async def is_allowed(conn, login: str) -> bool:
-    return await login_status(conn, login) == "allowed"
+async def user_allowed(conn, user_id: int) -> bool:
+    cur = await conn.execute(
+        "SELECT NOT a.blocked FROM users u JOIN allowed_logins a "
+        "ON a.github_id = u.github_id OR (a.github_id IS NULL AND a.login = lower(u.login)) "
+        "WHERE u.id = %s ORDER BY a.github_id NULLS LAST LIMIT 1",
+        (user_id,),
+    )
+    row = await cur.fetchone()
+    return bool(row and row[0])
 
 
-async def add_allowed(conn, login: str, via: str) -> None:
+async def add_allowed(conn, login: str, via: str, github_id: int) -> None:
     await conn.execute(
-        "INSERT INTO allowed_logins (login, via) VALUES (%s, %s) ON CONFLICT (login) DO NOTHING",
-        (login.lower(), via),
+        "INSERT INTO allowed_logins (login, via, github_id) VALUES (%s, %s, %s) ON CONFLICT (login) DO NOTHING",
+        (login.lower(), via, github_id),
     )
 
 
@@ -226,11 +258,21 @@ def _invite_page(ticket: str, message: str = "", status: int = 200) -> HTMLRespo
     return _page(body, status)
 
 
-def _recent_attempts(github_id: int) -> list[float]:
+def register_attempt(github_id: int) -> bool:
+    """초대 코드 시도를 기록하고, 아직 한도 안이면 True.
+
+    검사와 기록 사이에 기다림(await)이 없어야 한다. 그래야 동시에 보낸 요청도 하나씩 세어진다.
+    """
     now = time.monotonic()
     recent = [t for t in _attempts.get(github_id, []) if now - t < INVITE_MINUTES * 60]
+    if len(_attempts) > 5000:
+        _attempts.clear()
+    if len(recent) >= MAX_INVITE_ATTEMPTS:
+        _attempts[github_id] = recent
+        return False
+    recent.append(now)
     _attempts[github_id] = recent
-    return recent
+    return True
 
 
 def _fail_page() -> HTMLResponse:
@@ -309,7 +351,7 @@ async def github_callback(
         return _fail_page()
 
     async with pool.connection() as conn:
-        status = await login_status(conn, info["login"])
+        status = await login_status(conn, info["login"], info["id"])
         if status == "allowed":
             user = await upsert_user(conn, info["id"], info["login"])
             return _success_page(issue_token(user, settings))
@@ -335,22 +377,21 @@ async def use_invite_code(request: Request, settings: Settings = Depends(get_set
     except (jwt.InvalidTokenError, KeyError, ValueError):
         return _page("<p>입력 시간이 지났습니다. 창을 닫고 다시 로그인해 주세요.</p>", 400)
 
-    recent = _recent_attempts(github_id)
-    if len(recent) >= MAX_INVITE_ATTEMPTS:
-        return _page("<p>여러 번 틀렸습니다. 10분 뒤에 다시 시도해 주세요.</p>", 429)
+    # DB 를 기다리기 전에 먼저 센다(맞는 코드도 한 번으로 센다)
+    if not register_attempt(github_id):
+        return _page("<p>여러 번 시도했습니다. 10분 뒤에 다시 시도해 주세요.</p>", 429)
 
     async with pool.connection() as conn:
-        status = await login_status(conn, login)
-        if status == "blocked":
+        status = await login_status(conn, login, github_id)
+        if status in ("blocked", "taken"):
             return _page(NOT_ALLOWED, 403)
         if status == "unknown":
             # 길이와 내용이 새지 않게 일정 시간 비교를 쓴다
             if not secrets.compare_digest(code.encode(), settings.invite_code.encode()):
-                recent.append(time.monotonic())
                 return _invite_page(ticket, "초대 코드가 맞지 않습니다.", 403)
-            await add_allowed(conn, login.lower(), "invite")
+            await add_allowed(conn, login.lower(), "invite", github_id)
         user = await upsert_user(conn, github_id, login)
-    forget_allowed(login)
+    forget_allowed()
     return _success_page(issue_token(user, settings))
 
 

@@ -23,7 +23,7 @@ def connect(settings: Settings | None = None, *, autocommit: bool = False) -> ps
     return conn
 
 
-def async_pool(settings: Settings | None = None, *, max_size: int = 5) -> AsyncConnectionPool:
+def async_pool(settings: Settings | None = None, *, max_size: int = 10) -> AsyncConnectionPool:
     """열지 않은 풀을 돌려준다. 쓰는 쪽에서 `await pool.open()` 한다."""
     settings = settings or get_settings()
     return AsyncConnectionPool(

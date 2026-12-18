@@ -92,8 +92,9 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
                 _history(state, CLASSIFY_SYSTEM)
             )
             return {**fresh, "route": c.route, "day": c.day, "query": c.query.strip() or question}
-        except Exception:
+        except Exception as e:
             # 분류가 실패하면 가장 흔한 경로로 보낸다
+            log.warning("질문 분류 실패: %s", type(e).__name__)
             return {**fresh, "route": "lecture_qa", "day": None, "query": question}
 
     async def day_summary(state: GraphState) -> dict:
@@ -106,8 +107,7 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
         return {"documents": _numbered(docs)}
 
     async def search(state: GraphState) -> dict:
-        async with pool.connection() as conn:
-            r = await retrieve_fn(conn, state["query"], state.get("day"), models, settings)
+        r = await retrieve_fn(pool, state["query"], state.get("day"), models, settings)
         return {"documents": _numbered(r.docs), "picked": [d.chunk_id for d in r.cited],
                 "top_similarity": r.top_similarity}
 
@@ -142,7 +142,8 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
                  ("human", f"{format_evidence(state['documents'])}\n\n[답변]\n{text}")]
             )
             grounded = g.grounded
-        except Exception:
+        except Exception as e:
+            log.warning("근거 검증 실패: %s", type(e).__name__)
             grounded = True  # 검수 호출이 실패하면 답을 버리지 않는다(답 프롬프트가 이미 근거로 제한한다)
         if grounded:
             return {"grounded": True}

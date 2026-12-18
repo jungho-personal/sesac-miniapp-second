@@ -11,7 +11,7 @@ GITHUB_ID = -990
 
 @pytest.fixture
 async def store_and_user():
-    pool = async_pool(max_size=1)
+    pool = async_pool(max_size=4)
     await pool.open()
     async with pool.connection() as c:
         cur = await c.execute(
@@ -37,3 +37,18 @@ async def test_conversation_without_messages_is_not_listed(store_and_user):
     await store.add_message(used, "user", "물음")
     listed = [c["thread_id"] for c in await store.list_conversations(user_id)]
     assert listed == [used] and empty not in listed
+
+
+async def test_reserve_never_exceeds_limit_under_concurrency(store_and_user):
+    import asyncio
+
+    store, user_id = store_and_user
+    try:
+        results = await asyncio.gather(*[store.reserve_question(user_id, 3) for _ in range(10)])
+        assert sum(results) == 3  # 동시에 10번 요청해도 3번만 통과한다
+        await store.refund_question(user_id)
+        assert await store.reserve_question(user_id, 3) is True
+        assert await store.reserve_question(user_id, 3) is False
+    finally:
+        async with store.pool.connection() as c:
+            await c.execute("DELETE FROM usage_daily WHERE user_id = %s", (user_id,))

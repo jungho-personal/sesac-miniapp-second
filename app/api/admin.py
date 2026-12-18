@@ -22,7 +22,7 @@ async def _set(login: str, blocked: bool, me: User, pool) -> dict:
         found = await auth.set_blocked(conn, target, blocked)
     if not found:
         raise HTTPException(status_code=404, detail="목록에 없는 아이디입니다.")
-    auth.forget_allowed(target)
+    auth.forget_allowed()
     return {"login": target, "blocked": blocked}
 
 

@@ -49,7 +49,9 @@ def _lifespan(settings: Settings | None):
 
 
 def create_app(settings: Settings | None = None, with_lifespan: bool = True) -> FastAPI:
-    app = FastAPI(lifespan=_lifespan(settings) if with_lifespan else None)
+    # API 문서 화면은 공개 주소에서 열지 않는다
+    app = FastAPI(lifespan=_lifespan(settings) if with_lifespan else None,
+                  docs_url=None, redoc_url=None, openapi_url=None)
     if settings:
         app.state.settings = settings
 
@@ -57,6 +59,8 @@ def create_app(settings: Settings | None = None, with_lifespan: bool = True) -> 
     async def security_headers(request, call_next):
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = f"frame-ancestors {_frame_ancestors(request.app)}"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
         return response
 
     app.include_router(auth_router)

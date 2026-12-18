@@ -29,6 +29,9 @@
 - 로그인 없이 쓸 수 있는 주소로 배포하지 않는다. `/api/*` 는 모두 토큰이 필요하다
 - 비용이 드는 실행(전체 인덱싱, 판사 모델 평가)과 배포, `review_dev` 삭제는 먼저 사용자에게 알리고 확인을 받는다
 - 모델이 쓴 글과 근거 글은 화면에 `textContent` 로 넣는다 (`innerHTML` 금지)
+- 허용·차단·사용자 판정은 GitHub 아이디가 아니라 계정 번호(`github_id`, `users.id`)로 한다. 아이디는 바뀌고 남이 가져갈 수 있다
+- 모델이나 외부 API 를 부르는 동안 DB 연결을 쥐고 있지 않는다. 한도 검사와 차감은 한 SQL 문장으로 한다
+- 서버는 한 대(`--workers 1`)로 띄운다. 초대 코드 시도 횟수와 허용 캐시를 메모리에 둔다
 
 ## 기술과 명령
 - Python 3.11, uv, FastAPI, LangGraph, LangChain, PostgreSQL + pgvector, 빌드 없는 정적 화면(`web/`)
@@ -51,5 +54,5 @@
 
 ## 현재 상태 (2026-12-18)
 - 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색, 골든셋 평가(결과는 README 의 "평가 결과")
-- 남은 것(계획의 Task 번호): 배포 전 검토 → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
+- 배포 전 검토 완료(2026-12-18). 남은 것(계획의 Task 번호): → 10 Railway 배포(`review` 스키마) → 14 `requirements.md` 와 README 마무리 → 최종 검토
 - 알려진 점: 웹 검색 도구는 기본 버전(`web_search_20250305`)을 쓴다(최신 버전은 느리고 출처가 붙지 않았다). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다(허용 목록에는 없다)

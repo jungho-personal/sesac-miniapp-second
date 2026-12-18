@@ -3,11 +3,12 @@ from functools import lru_cache
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+MIN_INVITE_CODE = 12
 ALLOWED_SCHEMAS = {"review", "review_dev"}
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True)
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", env_ignore_empty=True, hide_input_in_errors=True)
 
     database_url: str
     db_schema: str = "review_dev"
@@ -47,6 +48,14 @@ class Settings(BaseSettings):
     def _check_jwt(cls, v: str) -> str:
         if len(v) < 32:
             raise ValueError("jwt_secret 은 32자 이상이어야 합니다")
+        return v
+
+    @field_validator("invite_code")
+    @classmethod
+    def _check_invite(cls, v: str) -> str:
+        v = v.strip()
+        if v and len(v) < MIN_INVITE_CODE:
+            raise ValueError(f"invite_code 는 {MIN_INVITE_CODE}자 이상이어야 합니다(짐작하기 쉬운 코드 방지)")
         return v
 
 

@@ -5,8 +5,10 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.api.chat import _check_thread_id
+from app.api import usage
+from app.api.chat import LIMIT_REACHED, _check_thread_id
 from app.auth import User, current_user, get_pool
+from app.config import Settings, get_settings
 from app.models import get_models
 from app.quiz.service import QuizItem, generate_quiz, grade
 
@@ -19,6 +21,7 @@ ALREADY_SUBMITTED = "이미 제출한 퀴즈입니다."
 NOT_FOUND = "퀴즈를 찾을 수 없습니다."
 MAX_CHUNKS = 8
 QUESTIONS = 3
+MAX_ANSWER = 200  # 단답은 이 길이까지만 채점 모델에 보낸다
 
 
 class QuizStore:
@@ -26,6 +29,12 @@ class QuizStore:
 
     def __init__(self, pool):
         self.pool = pool
+
+    async def reserve_question(self, user_id: int, limit: int) -> bool:
+        return await usage.reserve(self.pool, user_id, limit)
+
+    async def refund_question(self, user_id: int) -> None:
+        await usage.refund(self.pool, user_id)
 
     async def owns_thread(self, user_id: int, thread_id: str) -> bool:
         async with self.pool.connection() as conn:
@@ -62,7 +71,8 @@ class QuizStore:
     async def create_quiz(self, user_id: int, thread_id: str, items: list[QuizItem]) -> tuple[int, list[dict]]:
         from psycopg.types.json import Jsonb
 
-        async with self.pool.connection() as conn:
+        # 퀴즈와 문항을 한 묶음으로 넣는다. 도중에 실패하면 반쪽짜리 퀴즈가 남지 않는다.
+        async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "INSERT INTO quizzes (user_id, thread_id) VALUES (%s, %s) RETURNING id", (user_id, thread_id)
             )
@@ -147,12 +157,16 @@ async def make_quiz(
     user: User = Depends(current_user),
     store=Depends(get_quiz_store),
     models=Depends(get_models),
+    settings: Settings = Depends(get_settings),
 ):
     _check_thread_id(thread_id)
     if not await store.owns_thread(user.id, thread_id):
         raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다.")
     if not await store.has_lecture_sources(thread_id):
         raise HTTPException(status_code=409, detail=NO_SOURCES)
+    # 퀴즈 만들기도 모델을 부르므로 질문과 같은 하루 한도에서 센다
+    if not await store.reserve_question(user.id, settings.daily_question_limit):
+        raise HTTPException(status_code=429, detail=LIMIT_REACHED)
     chunks = await store.recent_chunks(thread_id, MAX_CHUNKS)
     try:
         items = await generate_quiz(chunks, models, QUESTIONS)
@@ -160,6 +174,7 @@ async def make_quiz(
         log.error("퀴즈 만들기 실패: %s", type(e).__name__)
         items = []
     if not items:
+        await store.refund_question(user.id)
         raise HTTPException(status_code=502, detail=GENERATE_FAILED)
     quiz_id, questions = await store.create_quiz(user.id, thread_id, items)
     return {
@@ -186,7 +201,7 @@ async def submit_quiz(
 
     results, graded = [], []
     for q in quiz["questions"]:
-        given = body.answers.get(str(q["id"]), "")
+        given = body.answers.get(str(q["id"]), "")[:MAX_ANSWER]
         item = QuizItem.model_construct(
             kind=q["kind"], question=q["question"], choices=q["choices"], answer=q["answer"],
             explanation=q["explanation"], source_chunk_id=0,

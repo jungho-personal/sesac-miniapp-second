@@ -90,11 +90,21 @@ async def test_grade_short_empty_answer_is_wrong_without_model_call():
 
 
 class FakeQuizStore:
-    def __init__(self, cited=True):
+    def __init__(self, cited=True, used=0):
+        self.used = used
         self.threads = {THREAD: 1}
         self.cited = cited
         self.quizzes = {}  # id -> dict
         self.next_id = 1
+
+    async def reserve_question(self, user_id, limit):
+        if self.used >= limit:
+            return False
+        self.used += 1
+        return True
+
+    async def refund_question(self, user_id):
+        self.used -= 1
 
     async def owns_thread(self, user_id, thread_id):
         return self.threads.get(thread_id) == user_id
@@ -248,3 +258,35 @@ def test_choices_are_shuffled_but_answer_kept():
         assert sorted(out.choices) == ["가", "나", "다", "라"] and out.answer == "가"
     short = QuizItem(kind="short", question="물음", answer="답", explanation="풀이", source_chunk_id=1)
     assert shuffle_choices(short, random.Random(0)) == short
+
+
+async def test_quiz_counts_against_daily_limit():
+    store = FakeQuizStore(used=100)  # 기본 한도 100 을 이미 다 씀
+    async with client_for(build(store, models([choice()]))) as c:
+        r = await c.post(f"/api/conversations/{THREAD}/quiz")
+    assert r.status_code == 429 and store.quizzes == {}
+
+
+async def test_failed_quiz_generation_is_refunded():
+    store = FakeQuizStore()
+    async with client_for(build(store, models([]))) as c:
+        r = await c.post(f"/api/conversations/{THREAD}/quiz")
+    assert r.status_code == 502 and store.used == 0
+
+
+async def test_long_short_answer_is_cut_before_grading(monkeypatch):
+    from app.api import quiz as quiz_api
+
+    seen = []
+
+    async def fake_grade(item, given, m):
+        seen.append(given)
+        return False
+
+    monkeypatch.setattr(quiz_api, "grade", fake_grade)
+    store = FakeQuizStore()
+    async with client_for(build(store, models([short()]))) as c:
+        made = (await c.post(f"/api/conversations/{THREAD}/quiz")).json()
+        qid = str(made["questions"][0]["id"])
+        r = await c.post(f"/api/quizzes/{made['quiz_id']}/submit", json={"answers": {qid: "가" * 5000}})
+    assert r.status_code == 200 and [len(x) for x in seen] == [quiz_api.MAX_ANSWER]

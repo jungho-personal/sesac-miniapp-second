@@ -76,8 +76,7 @@ def make_search_lecture_tool(pool, models, settings, retrieve_fn=None):
     async def search_lecture(query: str) -> str:
         """강의자료에서 질문과 관련된 내용을 다시 찾습니다. 웹 검색 전에 다른 낱말로 강의자료를 한 번 더 확인할 때 씁니다. query 는 찾을 내용을 적은 한국어 문장입니다."""
         try:
-            async with pool.connection() as conn:
-                found = await find(conn, query, None, models, settings)
+            found = await find(pool, query, None, models, settings)
         except Exception:
             return LECTURE_FAILED  # 예외를 던지지 않고, 모델이 다음 행동을 정하게 한다
         if not found.cited:

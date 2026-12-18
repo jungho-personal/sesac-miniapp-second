@@ -12,13 +12,14 @@ from pydantic import BaseModel
 
 from app.auth import User, current_user, get_pool
 from app.config import Settings, get_settings
+from app.api import usage
 from app.graph.build import stream_answer
 
 log = logging.getLogger("app.chat")
 router = APIRouter()
 
 MAX_QUESTION = 2000
-STREAM_TIMEOUT = 60
+STREAM_TIMEOUT = 120  # 가장 긴 경로(검색 → 답 → 근거 검증 → 다시 쓰기 → 웹 보완 45초)가 들어가야 한다
 TITLE_LEN = 30
 ERROR_MESSAGE = "답변을 만드는 중 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요."
 BAD_QUESTION = "질문은 1자 이상 2,000자 이하로 적어 주세요."
@@ -88,24 +89,11 @@ class ChatStore:
         async with self.pool.connection() as conn:
             await conn.execute("UPDATE conversations SET updated_at = now() WHERE thread_id = %s", (thread_id,))
 
-    async def questions_today(self, user_id: int) -> int:
-        async with self.pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT questions FROM usage_daily "
-                "WHERE user_id = %s AND day = (now() AT TIME ZONE 'Asia/Seoul')::date",
-                (user_id,),
-            )
-            row = await cur.fetchone()
-        return row[0] if row else 0
+    async def reserve_question(self, user_id: int, limit: int) -> bool:
+        return await usage.reserve(self.pool, user_id, limit)
 
-    async def count_question(self, user_id: int) -> None:
-        async with self.pool.connection() as conn:
-            await conn.execute(
-                "INSERT INTO usage_daily (user_id, day, questions) "
-                "VALUES (%s, (now() AT TIME ZONE 'Asia/Seoul')::date, 1) "
-                "ON CONFLICT (user_id, day) DO UPDATE SET questions = usage_daily.questions + 1",
-                (user_id,),
-            )
+    async def refund_question(self, user_id: int) -> None:
+        await usage.refund(self.pool, user_id)
 
     async def has_lecture_sources(self, thread_id: str) -> bool:
         async with self.pool.connection() as conn:
@@ -187,13 +175,15 @@ async def ask(
     if not question or len(question) > MAX_QUESTION:
         raise HTTPException(status_code=400, detail=BAD_QUESTION)
     await _own_thread(store, user, thread_id)
-    if await store.questions_today(user.id) >= settings.daily_question_limit:
+    # 받는 순간 차감한다. 답을 만들지 못하면 아래에서 되돌린다.
+    if not await store.reserve_question(user.id, settings.daily_question_limit):
         raise HTTPException(status_code=429, detail=LIMIT_REACHED)
 
     await store.add_message(thread_id, "user", question)
     await store.set_title_if_empty(thread_id, question[:TITLE_LEN])
 
     async def events():
+        done = False
         try:
             async with asyncio.timeout(STREAM_TIMEOUT):
                 async for ev in stream(thread_id, question):
@@ -210,12 +200,17 @@ async def ask(
                             thread_id, "assistant", ev["answer"], sources=sources, route=ev["route"]
                         )
                         await store.touch(thread_id)
-                        await store.count_question(user.id)
+                        done = True
                         can_quiz = await store.has_lecture_sources(thread_id)
                         yield _sse("sources", sources)
                         yield _sse("done", {"message_id": message_id, "can_quiz": can_quiz})
         except Exception as e:  # 시간 초과 포함. 내용은 남기지 않고 종류만 기록한다
             log.error("답변 스트림 실패: %s", type(e).__name__)
+            if not done:
+                try:
+                    await store.refund_question(user.id)  # 실패한 질문은 횟수에서 뺀다
+                except Exception as e2:
+                    log.error("횟수 되돌리기 실패: %s", type(e2).__name__)
             yield _sse("error", {"message": ERROR_MESSAGE})
 
     return StreamingResponse(

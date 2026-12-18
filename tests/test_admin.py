@@ -34,7 +34,7 @@ def setup(monkeypatch):
         calls.append((login, blocked))
         return login != "nobody"
 
-    async def yes(request, login):
+    async def yes(request, user):
         return True
 
     monkeypatch.setattr(auth, "list_members", members)
@@ -62,10 +62,10 @@ def test_admin_lists_members(setup):
 
 def test_block_and_unblock(setup):
     c, h, calls = setup
-    auth._allowed_cache["tester-a"] = (10**12, True)
+    auth._allowed_cache[7] = (10**12, True)
     r = c.post("/api/admin/members/Tester-A/block", headers=h("boss-a"))
     assert r.json() == {"login": "tester-a", "blocked": True}
-    assert "tester-a" not in auth._allowed_cache  # 차단은 바로 적용된다
+    assert auth._allowed_cache == {}  # 차단은 바로 적용된다
     assert c.post("/api/admin/members/tester-a/unblock", headers=h("boss-a")).json()["blocked"] is False
     assert calls == [("tester-a", True), ("tester-a", False)]
 
