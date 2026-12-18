@@ -58,3 +58,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 구현 계획 Task 1: 프로젝트 뼈대와 설정 | `pyproject.toml`, `uv.lock`, `.env.example`, `app/__init__.py`, `app/config.py`, `tests/test_config.py` | 프로젝트 뼈대와 환경 설정 모듈(스키마와 JWT 비밀값 검증 포함)을 새로 작성 |
 | 2026-12-18 | 구현 계획 Task 3: 파일 이름 읽기와 청크 나누기 | `indexing/naming.py`, `indexing/chunking.py`, `tests/test_naming.py`, `tests/test_chunking.py` | 파일 이름에서 일차와 제목을 읽는 함수와, 쪽 단위로 섹션 이름을 붙여 청크로 나누는 함수를 새로 작성 |
 | 2026-12-18 | 구현 계획 Task 2: DB 스키마, 연결, 전용 계정 | `app/db/schema.py`, `app/db/conn.py`, `indexing/setup_db.py`, `indexing/create_role.py`, `tests/test_schema.py`, `tests/test_db_live.py` | 전용 스키마에만 표를 만드는 SQL 생성, search_path 를 고정한 연결, 스키마 만들기 명령과 전용 계정 만들기 명령을 새로 작성 |
+| 2026-12-18 | 구현 계획 Task 7: GitHub 로그인과 허용 목록 | `app/auth.py`, `indexing/allow.py`, `tests/test_auth.py` | GitHub 팝업 로그인, 서명 토큰(7일), DB 허용 목록 확인과 `/api/me`, 허용 목록 관리 명령을 새로 작성 |
