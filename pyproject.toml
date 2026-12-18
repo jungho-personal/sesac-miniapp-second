@@ -1,0 +1,41 @@
+[project]
+name = "review-helper"
+version = "0.1.0"
+description = "수업 복습을 돕는 RAG 미니 앱"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "psycopg[binary,pool]",
+    "pgvector",
+    "pydantic-settings",
+    "pyjwt",
+    "httpx",
+    "langchain",
+    "langgraph",
+    "langgraph-checkpoint-postgres",
+    "langchain-upstage",
+    "langchain-anthropic",
+    "langchain-text-splitters",
+    "kiwipiepy",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "respx",
+    "deepeval",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = [
+    "db: 실제 DB 가 필요한 테스트",
+    "live: 실제 외부 API 를 호출하는 테스트",
+]

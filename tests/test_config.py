@@ -1,0 +1,18 @@
+import pytest
+from pydantic import ValidationError
+from app.config import Settings
+
+BASE = dict(database_url="postgresql://u:p@h/d", upstage_api_key="x", anthropic_api_key="x",
+            jwt_secret="s" * 32, answer_model="m", embed_passage_model="p", embed_query_model="q")
+
+def test_default_schema_is_dev():
+    assert Settings(_env_file=None, **BASE).db_schema == "review_dev"
+
+@pytest.mark.parametrize("name", ["public", "inboxpilot", "review; drop", "Review", ""])
+def test_rejects_other_schemas(name):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **BASE, db_schema=name)
+
+def test_rejects_short_jwt_secret():
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{**BASE, "jwt_secret": "short"})
