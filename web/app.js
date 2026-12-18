@@ -12,6 +12,49 @@ function el(tag, cls, text) {
   return node;
 }
 
+// ---------- 답 글 그리기 ----------
+// 모델이 쓴 마크다운 가운데 제목, 목록, 굵게, 코드만 DOM 노드로 그린다. HTML 로 해석하지 않는다.
+
+function appendInline(parent, text) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      parent.append(el("strong", "", part.slice(2, -2)));
+    } else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      parent.append(el("code", "", part.slice(1, -1)));
+    } else {
+      parent.append(document.createTextNode(part));
+    }
+  }
+}
+
+function renderRich(container, text) {
+  container.replaceChildren();
+  let list = null;
+  let para = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trimEnd();
+    const heading = line.match(/^#{1,6}\s+(.*)$/);
+    const item = line.match(/^\s*(?:[-*•]|\d+[.)])\s+(.*)$/);
+    if (heading) {
+      list = para = null;
+      appendInline(container.appendChild(el("h3")), heading[1]);
+    } else if (item) {
+      para = null;
+      if (!list) list = container.appendChild(el("ul"));
+      appendInline(list.appendChild(el("li")), item[1]);
+    } else if (!line.trim()) {
+      list = para = null;
+    } else {
+      list = null;
+      if (!para) para = container.appendChild(el("p"));
+      else para.append(document.createElement("br"));
+      appendInline(para, line);
+    }
+  }
+}
+
 // ---------- API ----------
 
 class AuthError extends Error {}
@@ -123,7 +166,9 @@ function renderMessage(msg) {
   if (msg.role === "assistant" && msg.route === "web") {
     wrap.append(el("div", "tag", "강의자료 밖 내용 · 웹 검색"));
   }
-  const bubble = el("div", "bubble", msg.content || "");
+  const bubble = el("div", "bubble");
+  if (msg.role === "assistant") renderRich(bubble, msg.content || "");
+  else bubble.textContent = msg.content || "";
   wrap.append(bubble);
   if (msg.sources) wrap.append(renderSources(msg.sources));
   box.append(wrap);
@@ -208,6 +253,7 @@ async function sendQuestion(text) {
   const { wrap, bubble } = renderMessage({ role: "assistant", content: "" });
   bubble.textContent = "답을 준비하는 중…";
   let started = false;
+  let answer = "";
   scrollDown();
 
   try {
@@ -223,14 +269,13 @@ async function sendQuestion(text) {
       if (name === "route" && data.route === "web") {
         if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "강의자료 밖 내용 · 웹 검색"));
       } else if (name === "reset") {
-        bubble.textContent = "";
+        answer = "";
+        bubble.replaceChildren();
         started = true;
       } else if (name === "token") {
-        if (!started) {
-          bubble.textContent = "";
-          started = true;
-        }
-        bubble.textContent += data.text;
+        started = true;
+        answer += data.text;
+        renderRich(bubble, answer);
         scrollDown();
       } else if (name === "sources") {
         wrap.append(renderSources(data));

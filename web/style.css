@@ -58,6 +58,14 @@ button.icon { display: none; padding: 6px 10px; }
 .msg .bubble { padding: 12px 16px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.user .bubble { background: var(--user); margin-left: auto; width: fit-content; max-width: 90%; }
 .msg.assistant .bubble { background: var(--panel); border: 1px solid var(--line); }
+.msg.assistant .bubble > :first-child { margin-top: 0; }
+.msg.assistant .bubble > :last-child { margin-bottom: 0; }
+.msg.assistant .bubble p { margin: 0 0 10px; }
+.msg.assistant .bubble h3 { font-size: 16px; margin: 14px 0 6px; }
+.msg.assistant .bubble ul { margin: 0 0 10px; padding-left: 20px; }
+.msg.assistant .bubble li { margin: 3px 0; }
+.msg.assistant .bubble code { font-family: ui-monospace, Consolas, monospace; font-size: .92em;
+  background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 .msg .tag { font-size: 13px; color: var(--web); margin-bottom: 4px; }
 .msg.error .bubble { border-color: var(--bad); color: var(--bad); }
 .empty { margin: auto; color: var(--muted); text-align: center; }
