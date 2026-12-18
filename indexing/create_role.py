@@ -21,10 +21,28 @@ ROLE = "review_app"
 SCHEMAS = ("review", "review_dev")
 
 
+def _admin_url() -> str:
+    """관리자 접속 주소. `railway run` 이 넣어 주는 변수로도 만들 수 있다."""
+    env = os.environ
+    for name in ("ADMIN_DATABASE_URL", "DATABASE_PUBLIC_URL"):
+        if env.get(name):
+            return env[name]
+    host, port = env.get("RAILWAY_TCP_PROXY_DOMAIN"), env.get("RAILWAY_TCP_PROXY_PORT")
+    if host and port and env.get("PGUSER") and env.get("PGPASSWORD") and env.get("PGDATABASE"):
+        return "postgresql://{}:{}@{}:{}/{}".format(
+            quote(env["PGUSER"], safe=""), quote(env["PGPASSWORD"], safe=""), host, port, env["PGDATABASE"]
+        )
+    return ""
+
+
 def main() -> int:
-    admin_url = os.environ.get("ADMIN_DATABASE_URL", "")
+    admin_url = _admin_url()
     if not admin_url:
-        print("ADMIN_DATABASE_URL 환경 변수에 관리자 접속 주소를 넣어 주세요.")
+        print(
+            "관리자 접속 주소를 찾지 못했습니다.\n"
+            "Railway 의 DB 서비스에서 TCP Proxy 를 켠 뒤 `railway run uv run python -m indexing.create_role` 로 "
+            "실행하거나, ADMIN_DATABASE_URL 환경 변수에 외부 접속 주소를 넣어 주세요."
+        )
         return 1
 
     password = secrets.token_urlsafe(24)
