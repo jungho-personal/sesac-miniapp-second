@@ -1,0 +1,15 @@
+.env
+.env.*
+*.pdf
+.git/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.superpowers/
+.claude/
+docs/
+eval/
+indexing/
+tests/
+dev_server.py
