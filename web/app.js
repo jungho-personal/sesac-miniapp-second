@@ -147,9 +147,14 @@ async function openConversation(threadId) {
   loadConversations().catch(() => {});
 }
 
-async function newConversation() {
-  const { thread_id } = await apiJson("/api/conversations", { method: "POST" });
-  await openConversation(thread_id);
+function newConversation() {
+  // 대화는 첫 질문을 보낼 때 만든다. 여기서 만들면 빈 대화가 목록에 쌓인다.
+  state.threadId = null;
+  $("sidebar").classList.remove("open");
+  showTab("chat");
+  clearQuiz();
+  $("messages").replaceChildren(emptyHint());
+  for (const b of $("conversations").children) b.setAttribute("aria-current", "false");
   $("question").focus();
 }
 
@@ -472,7 +477,7 @@ async function loadMembers() {
           if (!(err instanceof AuthError)) box.prepend(el("p", "notice", err.message));
         }
       });
-      cell.append(b);
+      if (m.login !== $("me-login").textContent.toLowerCase()) cell.append(b);
       row.append(cell);
       table.append(row);
     }
@@ -503,7 +508,7 @@ async function start() {
 
 $("login-btn").addEventListener("click", login);
 $("logout").addEventListener("click", logout);
-$("new-chat").addEventListener("click", () => newConversation().catch(() => {}));
+$("new-chat").addEventListener("click", newConversation);
 $("menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
 $("tab-chat").addEventListener("click", () => showTab("chat"));
 $("tab-quizzes").addEventListener("click", () => showTab("quizzes"));

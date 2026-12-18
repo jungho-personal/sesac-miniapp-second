@@ -34,8 +34,10 @@ class ChatStore:
     async def list_conversations(self, user_id: int) -> list[dict]:
         async with self.pool.connection() as conn:
             cur = await conn.execute(
-                "SELECT thread_id, title, updated_at FROM conversations "
-                "WHERE user_id = %s ORDER BY updated_at DESC",
+                # 질문이 한 번도 없는 대화는 목록에 내지 않는다
+                "SELECT c.thread_id, c.title, c.updated_at FROM conversations c "
+                "WHERE c.user_id = %s AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = c.thread_id) "
+                "ORDER BY c.updated_at DESC",
                 (user_id,),
             )
             rows = await cur.fetchall()
