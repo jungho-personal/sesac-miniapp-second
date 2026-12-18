@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str
     github_client_id: str = ""
     github_client_secret: str = ""
+    invite_code: str = ""  # 비어 있으면 초대 코드 가입을 끈다
+    admin_logins: str = ""  # 관리자 GitHub 아이디, 쉼표로 구분
     jwt_secret: str
     answer_model: str
     decision_model: str = "claude-haiku-5-5"

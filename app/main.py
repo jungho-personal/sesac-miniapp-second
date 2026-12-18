@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.api.admin import router as admin_router
 from app.api.chat import router as chat_router
 from app.api.quiz import router as quiz_router
 from app.auth import router as auth_router
@@ -58,6 +59,7 @@ def create_app(settings: Settings | None = None, with_lifespan: bool = True) -> 
 
     app.include_router(auth_router)
     app.include_router(chat_router)
+    app.include_router(admin_router)
     app.include_router(quiz_router)
 
     # 화면(빌드 없는 정적 파일). 화면 자체에는 강의 내용이 없고, 내용은 모두 토큰이 필요한 API 로 받는다.

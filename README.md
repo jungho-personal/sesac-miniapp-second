@@ -29,7 +29,7 @@ AI 과정 수강생이 지난 수업 내용을 물어보고, 방금 물어본 �
 | 13 | 골든셋 평가(RAGAS 지표) | 남음 |
 | 14 | 요구사항·문서 마무리 | 남음 |
 
-- 자동 테스트: 단위 테스트 88개, 실제 DB 테스트 10개가 통과합니다.
+- 자동 테스트: 단위 테스트 102개, 실제 DB 테스트 10개가 통과합니다.
 - 설계 문서: `docs/superpowers/specs/2026-12-18-review-helper-design.md`
 - 구현 계획: `docs/superpowers/plans/2026-12-18-review-helper.md`
 
@@ -46,9 +46,10 @@ AI 과정 수강생이 지난 수업 내용을 물어보고, 방금 물어본 �
 | app/ | `main.py` | 앱을 조립하고 화면 파일을 제공합니다. |
 | app/ | `config.py` | 환경 변수로 받는 설정입니다. |
 | app/ | `models.py` | 답변용 모델(Solar)과 판단용 모델(Claude)을 만듭니다. |
-| app/ | `auth.py` | GitHub 로그인, 토큰 발급과 확인, 허용 목록 검사입니다. |
+| app/ | `auth.py` | GitHub 로그인, 초대 코드 등록, 토큰 발급과 확인, 허용 목록 검사입니다. |
 | app/api/ | `chat.py` | 대화 목록, 메시지, 질문 스트리밍 API 입니다. |
 | app/api/ | `quiz.py` | 퀴즈 만들기, 제출, 기록 API 입니다. |
+| app/api/ | `admin.py` | 관리자용 가입자 목록과 차단 API 입니다. |
 | app/db/ | `schema.py`, `conn.py` | 표 정의와 DB 연결입니다. |
 | app/rag/ | `search.py` | 벡터 검색, 키워드 검색, 순위 합치기, 섹션 확장입니다. |
 | app/rag/ | `rerank.py` | 판단용 모델로 후보의 순위를 다시 매깁니다. |
@@ -73,7 +74,8 @@ AI 과정 수강생이 지난 수업 내용을 물어보고, 방금 물어본 �
 - **근거 없는 질문 막기**: 강의자료에 근거가 없으면 지어내지 않고 정해 둔 문장으로 답합니다.
 - **대화 직후 퀴즈**: "이 대화로 문제 풀기"를 누르면 그 대화에서 인용된 쪽을 재료로 4지선다와 단답 문제를 만듭니다. 제출하면 정답, 해설, 근거 쪽을 보여 줍니다.
 - **내 기록**: 로그인한 사람마다 자신의 대화와 퀴즈 점수만 보입니다.
-- **이용 제한**: 허용 목록에 있는 GitHub 아이디만 로그인할 수 있고, 하루 질문 수에 한도가 있습니다.
+- **이용 제한**: GitHub 로 로그인한 뒤, 처음 한 번 수업용 초대 코드를 입력해야 등록됩니다. 하루 질문 수에 한도가 있습니다.
+- **가입자 관리**: 관리자는 화면에서 가입자 목록을 보고 모르는 아이디를 차단할 수 있습니다. 차단하면 초대 코드로도 다시 들어올 수 없습니다.
 
 ### 시스템 구조
 
@@ -151,7 +153,7 @@ START → classify ─┬─ day_summary ─────────────
 2. 의존성 설치: `uv sync`
 3. 표 만들기: `uv run python -m indexing.setup_db`
 4. 강의자료 넣기: `uv run python -m indexing.run` (바뀐 파일만 다시 넣습니다. `--dry-run` 으로 미리 볼 수 있습니다)
-5. 허용 목록에 아이디 추가: `uv run python -m indexing.allow add <GitHub 아이디>`
+5. 가입 방법 정하기: `.env` 의 `INVITE_CODE` 에 초대 코드를, `ADMIN_LOGINS` 에 관리자 GitHub 아이디를 적습니다. 코드 없이 직접 넣으려면 `uv run python -m indexing.allow add <GitHub 아이디>`
 6. 서버 실행: `uv run python dev_server.py` 후 `http://localhost:8000`
 7. 테스트: `uv run pytest -m "not db and not live"` (실제 DB 테스트는 `uv run pytest -m db`)
 
@@ -196,3 +198,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 안내 자료를 뺀 강의자료 전체 인덱싱 후 이어서 화면 작업 진행 | `web/index.html`, `web/app.js`, `web/style.css`, `app/main.py`, `dev_server.py`, `tests/test_chat_api.py`, `.claude/launch.json` | 로그인·대화·근거 보기·퀴즈 영역 화면 추가, 답의 굵게·목록을 안전하게 그리기, 정적 화면 제공, Windows 용 로컬 개발 서버 추가 |
 | 2026-12-18 | 대화 직후 퀴즈 기능 추가 | `app/quiz/__init__.py`, `app/quiz/service.py`, `app/api/quiz.py`, `app/main.py`, `tests/test_quiz.py` | 대화에서 인용된 강의 근거로 문제(4지선다와 단답)를 만들고, 모양이 틀리거나 근거 번호가 없는 문항은 버리는 서비스, 제출 채점(단답은 판단용 모델), 퀴즈 기록 API 와 본인 것만 접근하는 저장소를 새로 작성 |
 | 2026-12-18 | 현재 개발 내역과 상황을 정리해 README.md, AGENTS.md 최신화 | `README.md`, `AGENTS.md` | README 에 앱 소개, 진행 상황, 파일 안내, 주요 기능, 시스템 구조, 핵심 AI 코드, 실행 방법, 확인 결과 작성. AGENTS.md 에 프로젝트 개요, 명령, 자료·DB 취급 규칙, 현재 상태 추가 |
+| 2026-12-18 | 허용 목록에 아이디를 하나씩 넣지 않도록 초대 코드 방식으로 변경 | `app/auth.py`, `app/api/admin.py`, `app/main.py`, `app/config.py`, `app/db/schema.py`, `web/index.html`, `web/app.js`, `web/style.css`, `.env.example`, `tests/test_auth.py`, `tests/test_admin.py`, `AGENTS.md`, `docs/superpowers/specs/2026-12-18-review-helper-design.md` | GitHub 로그인 뒤 초대 코드를 한 번 입력하면 자동 등록, 틀린 횟수 제한, 관리자용 가입자 목록·차단 API 와 화면, 차단 즉시 적용 |

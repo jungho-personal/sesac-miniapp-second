@@ -433,12 +433,53 @@ async function loadQuizHistory() {
 // ---------- 화면 전환 ----------
 
 function showTab(name) {
-  const chat = name === "chat";
-  $("chat-panel").hidden = !chat;
-  $("quizzes-panel").hidden = chat;
-  $("tab-chat").setAttribute("aria-selected", String(chat));
-  $("tab-quizzes").setAttribute("aria-selected", String(!chat));
-  if (!chat) loadQuizHistory();
+  for (const [tab, panel] of [["chat", "chat-panel"], ["quizzes", "quizzes-panel"], ["admin", "admin-panel"]]) {
+    $(panel).hidden = tab !== name;
+    $(`tab-${tab}`).setAttribute("aria-selected", String(tab === name));
+  }
+  if (name === "quizzes") loadQuizHistory();
+  if (name === "admin") loadMembers();
+}
+
+// ---------- 가입자 관리 (관리자만) ----------
+
+async function loadMembers() {
+  const box = $("admin-members");
+  box.replaceChildren(el("p", "hint", "불러오는 중…"));
+  try {
+    const list = await apiJson("/api/admin/members");
+    const table = el("table");
+    const head = el("tr");
+    for (const h of ["GitHub 아이디", "등록 방법", "등록일", "상태", ""]) head.append(el("th", "", h));
+    table.append(head);
+    for (const m of list) {
+      const row = el("tr");
+      row.append(el("td", "", m.login));
+      row.append(el("td", "", m.via === "invite" ? "초대 코드" : "직접 추가"));
+      row.append(el("td", "", new Date(m.created_at).toLocaleDateString("ko-KR")));
+      row.append(el("td", m.blocked ? "blocked" : "", m.blocked ? "차단됨" : "이용 중"));
+      const cell = el("td");
+      const b = el("button", "", m.blocked ? "차단 해제" : "차단");
+      b.addEventListener("click", async () => {
+        b.disabled = true;
+        try {
+          await apiJson(`/api/admin/members/${encodeURIComponent(m.login)}/${m.blocked ? "unblock" : "block"}`, {
+            method: "POST",
+          });
+          await loadMembers();
+        } catch (err) {
+          b.disabled = false;
+          if (!(err instanceof AuthError)) box.prepend(el("p", "notice", err.message));
+        }
+      });
+      cell.append(b);
+      row.append(cell);
+      table.append(row);
+    }
+    box.replaceChildren(el("p", "hint", `가입자 ${list.length}명. 모르는 아이디는 차단하세요. 차단하면 초대 코드로도 다시 들어올 수 없습니다.`), table);
+  } catch (err) {
+    if (!(err instanceof AuthError)) box.replaceChildren(el("p", "notice", err.message));
+  }
 }
 
 async function start() {
@@ -446,6 +487,7 @@ async function start() {
   try {
     const me = await apiJson("/api/me");
     $("me-login").textContent = me.login;
+    $("tab-admin").hidden = !me.is_admin;
     $("login-view").hidden = true;
     $("app-view").hidden = false;
     const list = await loadConversations();
@@ -465,6 +507,7 @@ $("new-chat").addEventListener("click", () => newConversation().catch(() => {}))
 $("menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
 $("tab-chat").addEventListener("click", () => showTab("chat"));
 $("tab-quizzes").addEventListener("click", () => showTab("quizzes"));
+$("tab-admin").addEventListener("click", () => showTab("admin"));
 
 $("ask-form").addEventListener("submit", (event) => {
   event.preventDefault();

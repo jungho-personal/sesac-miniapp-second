@@ -53,6 +53,16 @@ def client(settings):
     return TestClient(app, follow_redirects=False)
 
 
+@pytest.fixture(autouse=True)
+def _active(monkeypatch):
+    # 토큰 확인 때의 "아직 허용된 사용자인가" 검사는 DB 를 쓰므로 기본으로 통과시킨다
+    async def yes(request, login):
+        return True
+
+    monkeypatch.setattr(auth, "still_allowed", yes)
+    auth._attempts.clear()
+
+
 def bearer(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -67,7 +77,7 @@ def test_me_with_valid_token(client, settings):
     token = auth.issue_token(auth.User(id=1, login="tester-a"), settings)
     r = client.get("/api/me", headers=bearer(token))
     assert r.status_code == 200
-    assert r.json() == {"login": "tester-a"}
+    assert r.json() == {"login": "tester-a", "is_admin": False}
 
 
 def test_expired_token_is_401(client):
@@ -122,9 +132,9 @@ def _valid_state(client) -> str:
 
 def test_callback_not_allowed_is_403(client, monkeypatch):
     async def deny(conn, login):
-        return False
+        return "unknown"
 
-    monkeypatch.setattr(auth, "is_allowed", deny)
+    monkeypatch.setattr(auth, "login_status", deny)
     with respx.mock(assert_all_called=False) as router:
         _mock_github(router)
         r = client.get("/auth/github/callback", params={"code": "c", "state": _valid_state(client)})
@@ -134,12 +144,12 @@ def test_callback_not_allowed_is_403(client, monkeypatch):
 
 def test_callback_allowed_returns_postmessage_page(client, monkeypatch, settings):
     async def allow(conn, login):
-        return True
+        return "allowed"
 
     async def save(conn, github_id, login):
         return auth.User(id=7, login=login)
 
-    monkeypatch.setattr(auth, "is_allowed", allow)
+    monkeypatch.setattr(auth, "login_status", allow)
     monkeypatch.setattr(auth, "upsert_user", save)
     with respx.mock(assert_all_called=False) as router:
         _mock_github(router)
@@ -178,3 +188,132 @@ async def test_is_allowed_case_insensitive():
                 await conn.execute("DELETE FROM allowed_logins WHERE login = 'tester-a'")
     finally:
         await pool.close()
+
+
+# ---------- 초대 코드 ----------
+
+CODE = "class-code-1234"
+
+
+@pytest.fixture
+def invite_client():
+    s = make_settings(invite_code=CODE, admin_logins="Boss-A, other")
+    app = FastAPI()
+    app.include_router(auth.router)
+    app.dependency_overrides[get_settings] = lambda: s
+    app.dependency_overrides[auth.get_pool] = lambda: FakePool()
+    return TestClient(app, follow_redirects=False), s
+
+
+def _status(monkeypatch, value):
+    async def status(conn, login):
+        return value
+
+    monkeypatch.setattr(auth, "login_status", status)
+
+
+def _callback(c):
+    state = parse_qs(urlparse(c.get("/auth/github/login").headers["location"]).query)["state"][0]
+    with respx.mock(assert_all_called=False) as router:
+        _mock_github(router, "Tester-A")
+        return c.get("/auth/github/callback", params={"code": "c", "state": state})
+
+
+def _ticket(page: str) -> str:
+    return page.split('name="ticket" value="')[1].split('"')[0]
+
+
+def _post(c, ticket, code):
+    return c.post("/auth/invite", data={"ticket": ticket, "code": code})
+
+
+def test_unknown_login_gets_invite_form_when_code_is_set(invite_client, monkeypatch):
+    c, _ = invite_client
+    _status(monkeypatch, "unknown")
+    r = _callback(c)
+    assert r.status_code == 200
+    assert 'action="/auth/invite"' in r.text and "review-auth" not in r.text
+    assert CODE not in r.text
+
+
+def test_right_code_registers_and_logs_in(invite_client, monkeypatch):
+    c, s = invite_client
+    _status(monkeypatch, "unknown")
+    added = []
+
+    async def add(conn, login, via):
+        added.append((login, via))
+
+    async def save(conn, github_id, login):
+        return auth.User(id=9, login=login)
+
+    monkeypatch.setattr(auth, "add_allowed", add)
+    monkeypatch.setattr(auth, "upsert_user", save)
+    r = _post(c, _ticket(_callback(c).text), f"  {CODE} ")
+    assert r.status_code == 200 and "review-auth" in r.text
+    assert added == [("tester-a", "invite")]
+    token = r.text.split('"token": "')[1].split('"')[0]
+    assert auth.decode_access_token(token, s).login == "Tester-A"
+
+
+def test_wrong_code_is_403_and_not_registered(invite_client, monkeypatch):
+    c, _ = invite_client
+    _status(monkeypatch, "unknown")
+    added = []
+
+    async def add(conn, login, via):
+        added.append(login)
+
+    monkeypatch.setattr(auth, "add_allowed", add)
+    r = _post(c, _ticket(_callback(c).text), "wrong")
+    assert r.status_code == 403 and "review-auth" not in r.text and added == []
+    assert 'action="/auth/invite"' in r.text  # 다시 입력할 수 있다
+
+
+def test_blocked_login_cannot_use_invite_code(invite_client, monkeypatch):
+    c, _ = invite_client
+    _status(monkeypatch, "unknown")
+    ticket = _ticket(_callback(c).text)
+    _status(monkeypatch, "blocked")
+    r = _callback(c)
+    assert r.status_code == 403 and 'action="/auth/invite"' not in r.text
+    assert _post(c, ticket, CODE).status_code == 403
+
+
+def test_invite_rejects_bad_ticket(invite_client):
+    c, s = invite_client
+    assert _post(c, "not-a-ticket", CODE).status_code == 400
+    assert _post(c, auth.issue_token(auth.User(id=1, login="x"), s), CODE).status_code == 400
+
+
+def test_too_many_wrong_codes_is_429(invite_client, monkeypatch):
+    c, _ = invite_client
+    _status(monkeypatch, "unknown")
+    ticket = _ticket(_callback(c).text)
+    for _ in range(auth.MAX_INVITE_ATTEMPTS):
+        assert _post(c, ticket, "wrong").status_code == 403
+    assert _post(c, ticket, CODE).status_code == 429
+
+
+def test_no_invite_form_when_code_not_set(client, monkeypatch):
+    _status(monkeypatch, "unknown")
+    r = _callback(client)
+    assert r.status_code == 403 and "/auth/invite" not in r.text
+    assert client.post("/auth/invite", data={"ticket": "t", "code": ""}).status_code == 404
+
+
+def test_token_of_removed_user_is_401(client, settings, monkeypatch):
+    async def no(request, login):
+        return False
+
+    monkeypatch.setattr(auth, "still_allowed", no)
+    token = auth.issue_token(auth.User(id=1, login="tester-a"), settings)
+    assert client.get("/api/me", headers=bearer(token)).status_code == 401
+
+
+def test_me_reports_admin(invite_client):
+    c, s = invite_client
+    admin = auth.issue_token(auth.User(id=1, login="boss-a"), s)
+    other = auth.issue_token(auth.User(id=2, login="tester-a"), s)
+    assert c.get("/api/me", headers=bearer(admin)).json() == {"login": "boss-a", "is_admin": True}
+    assert c.get("/api/me", headers=bearer(other)).json()["is_admin"] is False

@@ -39,6 +39,7 @@
 - 표 만들기: `uv run python -m indexing.setup_db`
 - 인덱싱: `uv run python -m indexing.run` (`--dry-run`, `--only <파일>`, `--rebuild`, `--include-notices`)
 - 허용 목록: `uv run python -m indexing.allow add|remove|list <GitHub 아이디>`
+- 가입: `.env` 의 `INVITE_CODE`(초대 코드, 비우면 꺼짐)와 `ADMIN_LOGINS`(관리자 아이디, 쉼표 구분). 초대 코드 값은 코드, 문서, 답에 적지 않는다
 - 로컬 서버: `uv run python dev_server.py` (Windows 에서 `uvicorn` 을 직접 실행하면 DB 비동기 연결이 실패한다)
 
 ## 일하는 방식

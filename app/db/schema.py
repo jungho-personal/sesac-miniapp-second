@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS {users} (
 CREATE TABLE IF NOT EXISTS {allowed_logins} (
     login text PRIMARY KEY
 );
+ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS blocked boolean NOT NULL DEFAULT false;
+ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS via text NOT NULL DEFAULT 'manual';
+ALTER TABLE {allowed_logins} ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS {documents} (
     id serial PRIMARY KEY,
     file_name text NOT NULL,

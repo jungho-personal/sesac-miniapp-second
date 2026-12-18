@@ -105,3 +105,5 @@ details.sources summary { cursor: pointer; color: var(--muted); }
   .sidebar.open { transform: none; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .25); }
   button.icon { display: inline-block; }
 }
+.history td.blocked { color: var(--bad); font-weight: 600; }
+.history td button { padding: 4px 10px; }
