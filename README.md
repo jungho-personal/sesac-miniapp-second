@@ -8,7 +8,7 @@ AI 과정 수강생이 지난 수업 내용을 물어보고, 방금 물어본 �
 
 ## 공개 URL
 
-https://review-helper-production-88ea19c3.up.railway.app
+https://review-helper-production-sesac.up.railway.app
 
 GitHub 로 로그인한 뒤 초대 코드를 넣은 수강생만 이용할 수 있습니다. 로그인하지 않으면 강의 내용과 API 는 보이지 않습니다.
 
