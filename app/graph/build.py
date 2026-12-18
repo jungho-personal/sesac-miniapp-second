@@ -1,0 +1,107 @@
+"""그래프 조립. 다음 단계는 모델이 아니라 Edge 가 정한다.
+
+START → classify ┬ day_summary ─(자료 있음)→ answer
+                 ├ search ─(근거 충분)→ answer
+                 │        └(부족)→ web ──────────────┐
+                 └ short_reply ──────────────────────┤
+        answer → ground_check ─(통과)→ finalize → END
+                      └(실패, 1회까지)→ answer
+"""
+
+from typing import AsyncIterator
+
+from langchain_core.messages import HumanMessage
+from langgraph.graph import END, START, StateGraph
+
+from app.graph.nodes import make_nodes
+from app.graph.state import GraphState
+from app.rag.search import fetch_day, retrieve
+
+MAX_RETRY = 1  # 근거 확인에 실패했을 때 답을 다시 쓰는 횟수
+
+
+def build_graph(models, settings, pool, checkpointer, retrieve_fn=None, fetch_day_fn=None, web_fn=None):
+    nodes = make_nodes(models, settings, pool, retrieve_fn or retrieve, fetch_day_fn or fetch_day, web_fn)
+    g = StateGraph(GraphState)
+    for name, fn in nodes.items():
+        g.add_node(name, fn)
+
+    g.add_edge(START, "classify")
+    g.add_conditional_edges(
+        "classify",
+        lambda s: s["route"],
+        {"day_summary": "day_summary", "lecture_qa": "search", "other": "short_reply"},
+    )
+    g.add_conditional_edges(
+        "day_summary", lambda s: "answer" if s.get("documents") else "finalize",
+        {"answer": "answer", "finalize": "finalize"},
+    )
+    g.add_conditional_edges(
+        "search",
+        lambda s: "answer"
+        if s.get("documents") and s.get("top_similarity", 0.0) >= settings.min_similarity
+        else "web",
+        {"answer": "answer", "web": "web"},
+    )
+    g.add_edge("answer", "ground_check")
+    g.add_conditional_edges(
+        "ground_check",
+        lambda s: "finalize" if s.get("grounded") or s.get("retry_count", 0) > MAX_RETRY else "answer",
+        {"finalize": "finalize", "answer": "answer"},
+    )
+    g.add_edge("web", "finalize")
+    g.add_edge("short_reply", "finalize")
+    g.add_edge("finalize", END)
+    return g.compile(checkpointer=checkpointer)
+
+
+async def stream_answer(graph, thread_id: str, question: str) -> AsyncIterator[dict]:
+    """질문 하나를 그래프에 넣고 화면에 보낼 이벤트를 차례로 낸다.
+
+    이벤트: {"type": "route", "route"} → {"type": "token", "text"}… ({"type": "reset"} 은 답을 다시 쓸 때)
+            → {"type": "final", "answer", "cited", "web", "route"}
+    """
+    config = {"configurable": {"thread_id": thread_id}}
+    streamed = ""
+    final: dict = {}
+    route = ""
+    async for mode, data in graph.astream(
+        {"messages": [HumanMessage(question)]}, config, stream_mode=["updates", "messages"]
+    ):
+        if mode == "messages":
+            chunk, meta = data
+            if meta.get("langgraph_node") == "answer" and getattr(chunk, "content", ""):
+                text = chunk.content if isinstance(chunk.content, str) else ""
+                if text:
+                    streamed += text
+                    yield {"type": "token", "text": text}
+            continue
+        for node, update in data.items():
+            if not isinstance(update, dict):
+                continue
+            if node == "classify":
+                route = update.get("route", "")
+                yield {"type": "route", "route": route}
+            elif node == "web":
+                route = "web"
+                yield {"type": "route", "route": route}
+            elif node == "ground_check" and not update.get("grounded", True) and streamed:
+                streamed = ""
+                yield {"type": "reset"}
+            elif node == "finalize":
+                final = update
+
+    answer = final.get("answer", "")
+    if streamed.strip() != answer.strip():
+        # 토큰으로 흘려보내지 못한 답(짧은 안내, 웹 답, 정해 둔 문장)은 한 번에 보낸다
+        if streamed:
+            yield {"type": "reset"}
+        yield {"type": "token", "text": answer}
+    state = await graph.aget_state(config)
+    yield {
+        "type": "final",
+        "answer": answer,
+        "cited": final.get("cited", []),
+        "web": state.values.get("web_sources", []),
+        "route": route or state.values.get("route", ""),
+    }
