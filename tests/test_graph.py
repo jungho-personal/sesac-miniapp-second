@@ -67,7 +67,7 @@ async def test_low_similarity_goes_to_web_placeholder():
 
 
 async def test_ground_check_retries_once_then_fixed_sentence():
-    bad = {"grounded": False, "reason": "근거에 없음"}
+    bad = {"reason": "근거에 없음", "unsupported": "지어낸 문장", "grounded": False}
     graph, _, answer, _ = make(QA, grounds=[bad, bad])
     out = await run(graph, "질문")
     assert answer.count("text") == 2 and out["answer"] == NO_EVIDENCE and out["cited"] == []
@@ -124,13 +124,13 @@ async def test_stream_answer_event_order():
 
 # ---------- 웹 보완 ----------
 
-from app.graph.web_agent import WEB_NOTICE, WebAnswer  # noqa: E402
+from app.graph.web_agent import MIXED_NOTICE, WEB_NOTICE, WebAnswer  # noqa: E402
 
 SOURCES = [{"title": "지어낸 문서", "url": "https://example.com/a"}]
 
 
 def web_ok(calls=None):
-    async def web_fn(question):
+    async def web_fn(question, documents):
         if calls is not None:
             calls.append(question)
         return WebAnswer(text="웹에서 찾은 답입니다.", sources=SOURCES)
@@ -147,7 +147,7 @@ async def test_low_similarity_goes_to_web():
 
 
 async def test_web_node_without_sources_gives_fixed_sentence():
-    async def web_fn(question):
+    async def web_fn(question, documents):
         return WebAnswer(text="출처 없는 답", sources=[])
 
     graph, _, _, _ = make(QA, similarity=0.1, web_fn=web_fn)
@@ -156,7 +156,7 @@ async def test_web_node_without_sources_gives_fixed_sentence():
 
 
 async def test_web_node_failure_gives_fixed_sentence():
-    async def web_fn(question):
+    async def web_fn(question, documents):
         raise RuntimeError("검색 실패")
 
     graph, _, _, _ = make(QA, similarity=0.1, web_fn=web_fn)
@@ -191,3 +191,60 @@ async def test_stream_web_answer_events():
         elif e["type"] == "token":
             shown += e["text"]
     assert shown == final["answer"]  # 화면에 남는 글이 최종 답과 같다
+
+
+# ---------- 근거 검증의 일관성, 강의+웹 혼합 답 ----------
+
+BAD = {"reason": "근거에 없는 숫자", "unsupported": "지어낸 문장", "grounded": False}
+
+
+async def test_ground_check_fail_without_named_sentence_is_ignored():
+    """탈락시키면서 근거에 없는 문장을 짚지 못하면 탈락으로 치지 않는다(판정과 이유가 어긋난 경우)."""
+    graph, _, answer, _ = make(QA, grounds=({"reason": "문제없음", "unsupported": "", "grounded": False},))
+    out = await run(graph, "질문")
+    assert out["answer"].startswith("답입니다") and answer.count("text") == 1
+
+
+def lecture_web(asked=None, text="강의 내용입니다 [근거 1]. 웹 내용입니다.", sources=SOURCES):
+    async def web_fn(question, documents):
+        if asked is not None:
+            asked.append((question, [d["n"] for d in documents]))
+        return WebAnswer(text=text, sources=list(sources), lecture_docs=list(documents))
+    return web_fn
+
+
+async def test_partial_answer_is_supplemented_from_web_with_both_sources():
+    """강의로 일부만 답했으면 보완 단계로 넘겨, 강의 근거와 웹 출처를 함께 붙인다."""
+    asked = []
+    graph, _, _, _ = make(QA, texts=("앞부분만 답합니다 [근거 1]. 나머지는 강의자료에서 찾을 수 없습니다.",),
+                          grounds=({"reason": "ok", "grounded": True, "missing": True},), web_fn=lecture_web(asked))
+    out = await run(graph, "강의 내용과 강의 밖 내용을 함께 묻는 질문")
+    assert asked == [("다시 쓴 질문", [1, 2])]  # 이미 찾은 강의 근거를 넘겨준다
+    assert out["route"] == "web" and out["answer"] == MIXED_NOTICE + "\n\n강의 내용입니다 [근거 1]. 웹 내용입니다."
+    assert [c["n"] for c in out["cited"]] == [1] and out["web_sources"] == SOURCES
+
+
+async def test_supplement_answer_from_lecture_only_is_kept_as_lecture_answer():
+    """보완 단계가 강의자료만으로 답했으면 버리지 않고 강의 답으로 보여 준다."""
+    graph, _, _, _ = make(QA, grounds=(BAD, BAD), web_fn=lecture_web(text="강의로 답합니다 [근거 2].", sources=[]))
+    out = await run(graph, "검증에서 두 번 떨어진 질문")
+    assert out["route"] == "lecture_qa" and out["answer"] == "강의로 답합니다 [근거 2]."
+    assert [c["n"] for c in out["cited"]] == [2] and out["web_sources"] == []
+
+
+async def test_supplement_without_any_source_is_dropped():
+    graph, _, _, _ = make(QA, grounds=(BAD, BAD), web_fn=lecture_web(text="출처 표시가 없는 답", sources=[]))
+    out = await run(graph, "질문")
+    assert out["answer"] == NO_EVIDENCE
+
+
+async def test_partial_answer_is_kept_when_supplement_fails():
+    """보완에 실패해도 이미 근거로 쓴 부분 답은 지우지 않는다."""
+    async def web_fn(question, documents):
+        raise RuntimeError("검색 실패")
+
+    partial = "앞부분만 답합니다 [근거 1]. 나머지는 강의자료에서 찾을 수 없습니다."
+    graph, _, _, _ = make(QA, texts=(partial,), grounds=({"reason": "ok", "grounded": True, "missing": True},),
+                          web_fn=web_fn)
+    out = await run(graph, "질문")
+    assert out["answer"] == partial and out["route"] == "lecture_qa" and [c["n"] for c in out["cited"]] == [1]

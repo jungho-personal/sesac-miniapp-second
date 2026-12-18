@@ -53,3 +53,17 @@ def test_collect_joins_text_and_dedupes_sources():
 
 def test_collect_plain_string_has_no_sources():
     assert collect("그냥 글") == ("그냥 글", [])
+
+
+async def test_search_lecture_tool_numbers_new_pages_after_known_ones():
+    """도구가 새로 찾은 쪽은 이미 받은 근거 번호 뒤에 이어 붙이고, 같은 쪽은 다시 세지 않는다."""
+    async def found(conn, question, day, models, settings):
+        ds = [Doc(chunk_id=i, day=3, title="예시 강의", page=i, section="가", section_seq=1, document_id=1,
+                  content=f"지어낸 본문 {i}") for i in (1, 5)]
+        return Retrieved(docs=ds, cited=ds, top_similarity=0.9)
+
+    known = [{"n": 1, "chunk_id": 1, "day": 3, "title": "예시 강의", "page": 1, "section": "가", "content": "지어낸 본문 1"}]
+    tool = make_search_lecture_tool(FakePool(), None, None, retrieve_fn=found, known=known)
+    out = await tool.ainvoke({"query": "아무거나"})
+    assert "[근거 1]" in out and "[근거 2]" in out and "[근거 3]" not in out
+    assert [(d["n"], d["chunk_id"]) for d in known] == [(1, 1), (2, 5)]

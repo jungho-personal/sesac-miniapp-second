@@ -50,8 +50,9 @@ def build_graph(models, settings, pool, checkpointer, retrieve_fn=None, fetch_da
         retried_out = not s.get("grounded") and s.get("retry_count", 0) > MAX_RETRY
         if not s.get("grounded") and not retried_out:
             return "answer"
-        # 강의 질문인데 근거로 답하지 못했으면(근거 없음, 또는 다시 써도 근거를 벗어남) 웹으로 넘긴다
-        if s.get("route") == "lecture_qa" and (retried_out or s.get("answer") == NO_EVIDENCE):
+        # 강의 질문인데 근거만으로 다 답하지 못했으면 보완 단계로 넘긴다:
+        # 근거 없음 / 일부를 찾을 수 없다고 밝힘 / 다시 써도 근거를 벗어남
+        if s.get("route") == "lecture_qa" and (retried_out or s.get("missing") or s.get("answer") == NO_EVIDENCE):
             return "web"
         return "finalize"
 
@@ -92,7 +93,7 @@ async def stream_answer(graph, thread_id: str, question: str) -> AsyncIterator[d
                 route = update.get("route", "")
                 yield {"type": "route", "route": route}
             elif node == "web":
-                route = "web"
+                route = update.get("route", route)
                 yield {"type": "route", "route": route}
             elif node == "ground_check" and not update.get("grounded", True) and streamed:
                 streamed = ""

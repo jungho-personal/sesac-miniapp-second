@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 
 from app.graph.state import GraphState
-from app.graph.web_agent import WEB_NOTICE
+from app.graph.web_agent import MIXED_NOTICE, WEB_NOTICE
 from app.rag.prompts import (
     ANSWER_SYSTEM,
     CLASSIFY_SYSTEM,
@@ -36,8 +36,11 @@ class Classification(BaseModel):
 
 
 class GroundCheck(BaseModel):
+    # 필드 순서가 곧 모델이 쓰는 순서다. 따져 본 내용을 먼저 쓰고 판정을 나중에 내게 한다.
+    reason: str = Field(description="답의 주장을 근거와 대조한 내용 한두 문장")
+    unsupported: str = Field(default="", description="근거에 없는 문장을 답에서 그대로 옮긴 것. 없으면 빈 문자열")
     grounded: bool = Field(description="답의 사실 주장이 모두 근거에 있으면 true")
-    reason: str = Field(description="판정 이유 한 문장")
+    missing: bool = Field(default=False, description="답이 질문의 일부나 전부를 강의자료에서 찾을 수 없다고 밝혔으면 true")
 
 
 def _text(message) -> str:
@@ -86,7 +89,7 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
     async def classify(state: GraphState) -> dict:
         question = _last_question(state)
         fresh = {"documents": [], "picked": [], "cited": [], "web_sources": [], "answer": "",
-                 "grounded": False, "retry_count": 0, "top_similarity": 0.0}
+                 "grounded": False, "missing": False, "retry_count": 0, "top_similarity": 0.0}
         try:
             c = await models.decision.with_structured_output(Classification).ainvoke(
                 _history(state, CLASSIFY_SYSTEM)
@@ -112,17 +115,28 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
                 "top_similarity": r.top_similarity}
 
     async def web(state: GraphState) -> dict:
+        """보완 단계. 이미 찾은 강의 근거를 넘겨주고, 모자란 부분은 강의 재검색과 웹 검색으로 채운다."""
         nothing = {"route": "web", "answer": NO_EVIDENCE, "grounded": True, "documents": [], "web_sources": []}
+        # 강의 근거로 일부를 이미 답했다면, 보완에 실패해도 그 답은 지우지 않는다
+        partial = state.get("grounded") and state.get("answer") and state.get("answer") != NO_EVIDENCE
+        failed = {"route": state.get("route", "lecture_qa")} if partial else nothing
         if web_fn is None:
-            return nothing
+            return failed
         try:
-            found = await web_fn(state["query"])
+            found = await web_fn(state["query"], state.get("documents") or [])
         except Exception as e:  # 검색 실패, 시간 초과, 반복 한도 초과
             log.error("웹 보완 실패: %s", type(e).__name__)
-            return nothing
-        if not found.text.strip() or not found.sources:
-            return nothing  # 출처가 없는 답은 쓰지 않는다
-        return {**nothing, "answer": f"{WEB_NOTICE}\n\n{found.text.strip()}", "web_sources": found.sources}
+            return failed
+        text = found.text.strip()
+        docs = found.lecture_docs or []
+        from_lecture = bool(_cited(text, docs))
+        if not text or not (found.sources or from_lecture):
+            return failed  # 강의 근거도 웹 출처도 붙지 않은 답은 쓰지 않는다
+        if not found.sources:  # 강의자료만으로 답했다. 강의 답으로 보여 준다
+            return {"route": "lecture_qa", "answer": text, "grounded": True, "documents": docs, "web_sources": []}
+        notice = MIXED_NOTICE if from_lecture else WEB_NOTICE
+        return {"route": "web", "answer": f"{notice}\n\n{text}", "grounded": True, "documents": docs,
+                "web_sources": found.sources}
 
     async def answer(state: GraphState) -> dict:
         system = SUMMARY_SYSTEM if state.get("route") == "day_summary" else ANSWER_SYSTEM
@@ -141,12 +155,14 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
                 [("system", GROUND_CHECK_SYSTEM),
                  ("human", f"{format_evidence(state['documents'])}\n\n[답변]\n{text}")]
             )
-            grounded = g.grounded
+            # 근거에 없는 문장을 짚지 못한 탈락은 탈락으로 치지 않는다(이유는 "문제없음"인데 판정만 false 인 경우가 있었다)
+            grounded = g.grounded or not g.unsupported.strip()
+            missing = g.missing
         except Exception as e:
             log.warning("근거 검증 실패: %s", type(e).__name__)
-            grounded = True  # 검수 호출이 실패하면 답을 버리지 않는다(답 프롬프트가 이미 근거로 제한한다)
+            grounded, missing = True, False  # 검수 호출이 실패하면 답을 버리지 않는다(답 프롬프트가 이미 근거로 제한한다)
         if grounded:
-            return {"grounded": True}
+            return {"grounded": True, "missing": missing}
         return {"grounded": False, "retry_count": state.get("retry_count", 0) + 1}
 
     async def short_reply(state: GraphState) -> dict:

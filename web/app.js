@@ -169,7 +169,7 @@ function renderMessage(msg) {
   box.querySelector(".empty")?.remove();
   const wrap = el("div", `msg ${msg.role}`);
   if (msg.role === "assistant" && msg.route === "web") {
-    wrap.append(el("div", "tag", "강의자료 밖 내용 · 웹 검색"));
+    wrap.append(el("div", "tag", "웹 검색으로 보완한 답"));
   }
   const bubble = el("div", "bubble");
   if (msg.role === "assistant") renderRich(bubble, msg.content || "");
@@ -272,7 +272,7 @@ async function sendQuestion(text) {
     }
     for await (const { name, data } of readEvents(res)) {
       if (name === "route" && data.route === "web") {
-        if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "강의자료 밖 내용 · 웹 검색"));
+        if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "웹 검색으로 보완한 답"));
       } else if (name === "reset") {
         answer = "";
         bubble.replaceChildren();

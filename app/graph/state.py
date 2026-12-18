@@ -18,4 +18,5 @@ class GraphState(TypedDict, total=False):
     web_sources: list[dict]  # 웹 근거 {title, url}
     answer: str
     grounded: bool
+    missing: bool  # 답이 질문의 일부를 강의자료에서 찾지 못했다고 밝혔는가
     retry_count: int
