@@ -46,6 +46,13 @@ def plan_actions(files: dict[str, str], existing: dict[str, str], rebuild: bool 
     return actions
 
 
+def select_files(names: list[str], include_notices: bool = False) -> list[str]:
+    """넣을 파일을 고른다. 기본으로는 'N일차 …' 강의 파일만 넣고, OT 나 커리큘럼 같은 안내 자료는 뺀다."""
+    if include_notices:
+        return list(names)
+    return [n for n in names if parse_filename(n).kind == "강의"]
+
+
 def index_file(
     conn,
     name: str,
@@ -95,6 +102,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", help="이 이름의 파일만 처리한다")
     ap.add_argument("--dry-run", action="store_true", help="API 를 부르지 않고 할 일만 보여 준다")
     ap.add_argument("--reuse-parsed-from", help="이 스키마에 저장된 파싱 결과를 다시 쓴다")
+    ap.add_argument("--include-notices", action="store_true", help="OT, 커리큘럼 같은 안내 자료도 넣는다")
     args = ap.parse_args(argv)
 
     settings = get_settings()
@@ -106,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
         check_schema(args.reuse_parsed_from)
 
     paths = {p.name: p for p in sorted(folder.glob("*.pdf"))}
+    if not args.only:
+        keep = set(select_files(list(paths), args.include_notices))
+        for name in sorted(set(paths) - keep):
+            print(f"{name} · 안내 자료라 제외")
+        paths = {n: p for n, p in paths.items() if n in keep}
     if args.only:
         if args.only not in paths:
             print(f"파일을 찾을 수 없습니다: {args.only}")
