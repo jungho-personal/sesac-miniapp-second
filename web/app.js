@@ -1,0 +1,447 @@
+// 복습 도우미 화면. 빌드 없이 그대로 제공한다.
+// 모델이 쓴 글과 근거 글은 반드시 textContent 로 넣는다(innerHTML 금지).
+
+const TOKEN_KEY = "review_token";
+const state = { token: localStorage.getItem(TOKEN_KEY), threadId: null, busy: false };
+const $ = (id) => document.getElementById(id);
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// ---------- API ----------
+
+class AuthError extends Error {}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
+      ...(options.headers || {}),
+    },
+  });
+  if (res.status === 401) {
+    logout();
+    throw new AuthError("로그인이 필요합니다.");
+  }
+  return res;
+}
+
+async function apiJson(path, options) {
+  const res = await api(path, options);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "요청을 처리하지 못했습니다.");
+  return data;
+}
+
+// ---------- 로그인 ----------
+
+function login() {
+  $("login-msg").textContent = "";
+  const popup = window.open("/auth/github/login", "review-login", "width=520,height=680");
+  if (!popup) {
+    $("login-msg").textContent = "팝업이 차단되었습니다. 브라우저에서 팝업을 허용한 뒤 다시 눌러 주세요.";
+  }
+}
+
+window.addEventListener("message", (event) => {
+  // 같은 출처의 로그인 팝업이 보낸 것만 받는다
+  if (event.origin !== location.origin) return;
+  if (!event.data || event.data.type !== "review-auth" || typeof event.data.token !== "string") return;
+  state.token = event.data.token;
+  localStorage.setItem(TOKEN_KEY, state.token);
+  start();
+});
+
+function logout() {
+  state.token = null;
+  state.threadId = null;
+  localStorage.removeItem(TOKEN_KEY);
+  showLogin();
+}
+
+function showLogin() {
+  $("app-view").hidden = true;
+  $("login-view").hidden = false;
+}
+
+// ---------- 대화 목록 ----------
+
+async function loadConversations() {
+  const list = await apiJson("/api/conversations");
+  const nav = $("conversations");
+  nav.replaceChildren();
+  for (const c of list) {
+    const b = el("button", "", c.title || "새 대화");
+    b.setAttribute("aria-current", String(c.thread_id === state.threadId));
+    b.addEventListener("click", () => openConversation(c.thread_id));
+    nav.append(b);
+  }
+  return list;
+}
+
+async function openConversation(threadId) {
+  state.threadId = threadId;
+  $("sidebar").classList.remove("open");
+  showTab("chat");
+  clearQuiz();
+  const messages = await apiJson(`/api/conversations/${threadId}/messages`);
+  const box = $("messages");
+  box.replaceChildren();
+  if (!messages.length) box.append(emptyHint());
+  let canQuiz = false;
+  for (const m of messages) {
+    renderMessage(m);
+    if (m.role === "assistant" && m.sources && (m.sources.cited || []).length) canQuiz = true;
+  }
+  if (canQuiz) showQuizStart();
+  scrollDown();
+  loadConversations().catch(() => {});
+}
+
+async function newConversation() {
+  const { thread_id } = await apiJson("/api/conversations", { method: "POST" });
+  await openConversation(thread_id);
+  $("question").focus();
+}
+
+function emptyHint() {
+  return el("div", "empty", "강의 내용을 질문해 보세요.\n예: 10일차에 배운 내용 뭐였지? · RAG 성능 확인 지표 알려 줘");
+}
+
+// ---------- 메시지 ----------
+
+function renderMessage(msg) {
+  const box = $("messages");
+  box.querySelector(".empty")?.remove();
+  const wrap = el("div", `msg ${msg.role}`);
+  if (msg.role === "assistant" && msg.route === "web") {
+    wrap.append(el("div", "tag", "강의자료 밖 내용 · 웹 검색"));
+  }
+  const bubble = el("div", "bubble", msg.content || "");
+  wrap.append(bubble);
+  if (msg.sources) wrap.append(renderSources(msg.sources));
+  box.append(wrap);
+  return { wrap, bubble };
+}
+
+function renderSources(sources) {
+  const frag = document.createDocumentFragment();
+  const cited = sources.cited || [];
+  const web = sources.web || [];
+  if (!cited.length && !web.length) return frag;
+  const details = el("details", "sources");
+  details.append(el("summary", "", `근거 보기 (${cited.length + web.length})`));
+  for (const c of cited) {
+    const item = el("div", "source");
+    const day = c.day !== null && c.day !== undefined ? `${c.day}일차 · ` : "";
+    item.append(el("div", "where", `[근거 ${c.n}] ${day}${c.title} · ${c.page}쪽`));
+    item.append(el("div", "excerpt", c.excerpt || ""));
+    details.append(item);
+  }
+  for (const w of web) {
+    const item = el("div", "source web");
+    const a = el("a", "", w.title || w.url);
+    // http(s) 주소만 링크로 만든다
+    if (/^https?:\/\//i.test(w.url || "")) {
+      a.href = w.url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+    }
+    item.append(el("div", "where", "웹 · "), a);
+    details.append(item);
+  }
+  frag.append(details);
+  return frag;
+}
+
+function scrollDown() {
+  const box = $("messages");
+  box.scrollTop = box.scrollHeight;
+}
+
+// ---------- 질문 보내기 (SSE) ----------
+
+async function* readEvents(res) {
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      let name = "message";
+      let data = "";
+      for (const line of block.split("\n")) {
+        if (line.startsWith("event:")) name = line.slice(6).trim();
+        else if (line.startsWith("data:")) data += line.slice(5).trim();
+      }
+      try {
+        yield { name, data: data ? JSON.parse(data) : {} };
+      } catch {
+        // 깨진 이벤트는 건너뛴다
+      }
+    }
+  }
+}
+
+async function sendQuestion(text) {
+  if (state.busy) return;
+  if (!state.threadId) {
+    const { thread_id } = await apiJson("/api/conversations", { method: "POST" });
+    state.threadId = thread_id;
+    $("messages").replaceChildren();
+  }
+  state.busy = true;
+  $("send").disabled = true;
+  clearQuiz();
+  renderMessage({ role: "user", content: text });
+  const { wrap, bubble } = renderMessage({ role: "assistant", content: "" });
+  bubble.textContent = "답을 준비하는 중…";
+  let started = false;
+  scrollDown();
+
+  try {
+    const res = await api(`/api/conversations/${state.threadId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content: text }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.detail || "요청을 처리하지 못했습니다.");
+    }
+    for await (const { name, data } of readEvents(res)) {
+      if (name === "route" && data.route === "web") {
+        if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "강의자료 밖 내용 · 웹 검색"));
+      } else if (name === "reset") {
+        bubble.textContent = "";
+        started = true;
+      } else if (name === "token") {
+        if (!started) {
+          bubble.textContent = "";
+          started = true;
+        }
+        bubble.textContent += data.text;
+        scrollDown();
+      } else if (name === "sources") {
+        wrap.append(renderSources(data));
+      } else if (name === "done") {
+        if (data.can_quiz) showQuizStart();
+      } else if (name === "error") {
+        wrap.classList.add("error");
+        bubble.textContent = data.message;
+      }
+    }
+  } catch (err) {
+    if (!(err instanceof AuthError)) {
+      wrap.classList.add("error");
+      bubble.textContent = err.message || "답변을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+    }
+  } finally {
+    state.busy = false;
+    $("send").disabled = false;
+    scrollDown();
+    if (state.token) loadConversations().catch(() => {});
+  }
+}
+
+// ---------- 퀴즈 ----------
+
+function clearQuiz() {
+  $("quiz-area").replaceChildren();
+}
+
+function showQuizStart() {
+  const area = $("quiz-area");
+  if (area.querySelector(".quiz, .quiz-start")) return;
+  const b = el("button", "quiz-start", "이 대화로 문제 풀기");
+  b.addEventListener("click", startQuiz);
+  area.replaceChildren(b);
+}
+
+async function startQuiz() {
+  const area = $("quiz-area");
+  area.replaceChildren(el("p", "hint", "문제를 만드는 중…"));
+  try {
+    const quiz = await apiJson(`/api/conversations/${state.threadId}/quiz`, { method: "POST" });
+    renderQuiz(quiz);
+  } catch (err) {
+    if (err instanceof AuthError) return;
+    area.replaceChildren(el("p", "notice", err.message));
+    showQuizRetry();
+  }
+}
+
+function showQuizRetry() {
+  const b = el("button", "quiz-start", "다시 시도");
+  b.addEventListener("click", startQuiz);
+  $("quiz-area").append(b);
+}
+
+function renderQuiz(quiz) {
+  const form = el("form", "quiz");
+  form.append(el("h2", "", `문제 ${quiz.questions.length}개`));
+  for (const q of quiz.questions) {
+    const field = el("fieldset");
+    field.dataset.id = q.id;
+    field.append(el("legend", "", `${q.seq}. ${q.question}`));
+    if (q.kind === "choice") {
+      for (const choice of q.choices) {
+        const label = el("label");
+        const input = el("input");
+        input.type = "radio";
+        input.name = `q-${q.id}`;
+        input.value = choice;
+        label.append(input, document.createTextNode(` ${choice}`));
+        field.append(label);
+      }
+    } else {
+      const input = el("input");
+      input.type = "text";
+      input.name = `q-${q.id}`;
+      input.maxLength = 200;
+      input.setAttribute("aria-label", "답");
+      field.append(input);
+    }
+    form.append(field);
+  }
+  const submit = el("button", "primary", "제출");
+  submit.type = "submit";
+  form.append(submit);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const answers = {};
+    for (const q of quiz.questions) {
+      const data = new FormData(form).get(`q-${q.id}`);
+      answers[q.id] = (data || "").toString();
+    }
+    submit.disabled = true;
+    try {
+      const result = await apiJson(`/api/quizzes/${quiz.quiz_id}/submit`, {
+        method: "POST",
+        body: JSON.stringify({ answers }),
+      });
+      showQuizResult(form, result);
+    } catch (err) {
+      submit.disabled = false;
+      if (!(err instanceof AuthError)) form.append(el("p", "notice", err.message));
+    }
+  });
+  $("quiz-area").replaceChildren(form);
+  form.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function showQuizResult(form, result) {
+  form.querySelectorAll("input").forEach((i) => (i.disabled = true));
+  form.querySelector("button[type=submit]").remove();
+  form.querySelector("h2").textContent = `결과: ${result.total}문제 중 ${result.score}문제 정답`;
+  for (const r of result.results) {
+    const field = form.querySelector(`fieldset[data-id="${CSS.escape(String(r.id))}"]`);
+    if (!field) continue;
+    const box = el("div", `result ${r.is_correct ? "ok" : "bad"}`);
+    box.append(el("div", "verdict", r.is_correct ? "정답" : "오답"));
+    box.append(el("div", "", `정답: ${r.answer}`));
+    box.append(el("div", "", r.explanation));
+    if (r.source) {
+      const day = r.source.day !== null && r.source.day !== undefined ? `${r.source.day}일차 · ` : "";
+      box.append(el("div", "hint", `근거: ${day}${r.source.title} · ${r.source.page}쪽`));
+    }
+    field.append(box);
+  }
+}
+
+async function loadQuizHistory() {
+  const box = $("quiz-history");
+  box.replaceChildren(el("p", "hint", "불러오는 중…"));
+  try {
+    const list = await apiJson("/api/quizzes");
+    if (!list.length) {
+      box.replaceChildren(el("p", "empty", "아직 푼 퀴즈가 없습니다."));
+      return;
+    }
+    const table = el("table");
+    const head = el("tr");
+    for (const h of ["날짜", "대화", "점수"]) head.append(el("th", "", h));
+    table.append(head);
+    for (const q of list) {
+      const row = el("tr");
+      row.append(el("td", "", new Date(q.created_at).toLocaleString("ko-KR")));
+      row.append(el("td", "", q.title || "대화"));
+      row.append(el("td", "", q.score === null ? "미제출" : `${q.score} / ${q.total}`));
+      table.append(row);
+    }
+    box.replaceChildren(table);
+  } catch (err) {
+    if (!(err instanceof AuthError)) box.replaceChildren(el("p", "notice", err.message));
+  }
+}
+
+// ---------- 화면 전환 ----------
+
+function showTab(name) {
+  const chat = name === "chat";
+  $("chat-panel").hidden = !chat;
+  $("quizzes-panel").hidden = chat;
+  $("tab-chat").setAttribute("aria-selected", String(chat));
+  $("tab-quizzes").setAttribute("aria-selected", String(!chat));
+  if (!chat) loadQuizHistory();
+}
+
+async function start() {
+  if (!state.token) return showLogin();
+  try {
+    const me = await apiJson("/api/me");
+    $("me-login").textContent = me.login;
+    $("login-view").hidden = true;
+    $("app-view").hidden = false;
+    const list = await loadConversations();
+    if (list.length) await openConversation(list[0].thread_id);
+    else $("messages").replaceChildren(emptyHint());
+  } catch (err) {
+    if (!(err instanceof AuthError)) {
+      showLogin();
+      $("login-msg").textContent = "서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+    }
+  }
+}
+
+$("login-btn").addEventListener("click", login);
+$("logout").addEventListener("click", logout);
+$("new-chat").addEventListener("click", () => newConversation().catch(() => {}));
+$("menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+$("tab-chat").addEventListener("click", () => showTab("chat"));
+$("tab-quizzes").addEventListener("click", () => showTab("quizzes"));
+
+$("ask-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const input = $("question");
+  const text = input.value.trim();
+  if (!text || state.busy) return;
+  input.value = "";
+  input.style.height = "auto";
+  sendQuestion(text).catch(() => {});
+});
+
+$("question").addEventListener("keydown", (event) => {
+  // Enter 로 보내고 Shift+Enter 로 줄을 바꾼다. 한글 조합 중에는 보내지 않는다.
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    $("ask-form").requestSubmit();
+  }
+});
+
+$("question").addEventListener("input", (event) => {
+  event.target.style.height = "auto";
+  event.target.style.height = `${Math.min(event.target.scrollHeight, 160)}px`;
+});
+
+start();

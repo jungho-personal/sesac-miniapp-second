@@ -227,3 +227,18 @@ async def test_csp_header_present():
     async with client_for(app) as c:
         r = await c.get("/healthz")
     assert r.headers["content-security-policy"] == "frame-ancestors 'self'"
+
+
+async def test_root_serves_html():
+    app = build(FakeStore() if "FakeStore" in globals() else None, None, user=None)
+    async with client_for(app) as c:
+        r = await c.get("/")
+    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    assert "GitHub 로 로그인" in r.text
+
+
+async def test_static_js_served():
+    app = build(None, None, user=None)
+    async with client_for(app) as c:
+        r = await c.get("/static/app.js")
+    assert r.status_code == 200 and "review-auth" in r.text

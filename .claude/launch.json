@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "review-helper",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "python", "dev_server.py"],
+      "port": 8000
+    }
+  ]
+}

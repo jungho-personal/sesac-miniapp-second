@@ -1,14 +1,20 @@
 """앱 만들기. 설정은 수명 주기에서 늦게 읽어, import 만으로는 .env 가 필요하지 않다."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.chat import router as chat_router
 from app.auth import router as auth_router
 from app.config import Settings, get_settings
 from app.db.conn import async_pool
 from app.models import get_models
+
+
+WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 
 def _frame_ancestors(app: FastAPI) -> str:
@@ -51,6 +57,13 @@ def create_app(settings: Settings | None = None, with_lifespan: bool = True) -> 
 
     app.include_router(auth_router)
     app.include_router(chat_router)
+
+    # 화면(빌드 없는 정적 파일). 화면 자체에는 강의 내용이 없고, 내용은 모두 토큰이 필요한 API 로 받는다.
+    @app.get("/", include_in_schema=False)
+    def index():
+        return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+    app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app
 
 
