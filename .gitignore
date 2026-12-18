@@ -1,0 +1,19 @@
+# 비밀값
+.env
+.env.*
+!.env.example
+
+# 강의자료와 평가 자료 (저작권, 공개 금지)
+*.pdf
+eval/golden*.json
+eval/results/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 도구 작업 폴더
+.superpowers/
+.claude/settings.local.json
