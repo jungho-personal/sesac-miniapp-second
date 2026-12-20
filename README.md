@@ -313,3 +313,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-20 | 남은 작업(요구사항·문서 마무리) 진행 | `requirements.md` | 기획 정리, 요구사항 체크리스트 13개, 테스트 입력 13개를 작성. README 에 환경 변수 표, 테스트 결과, 자가 채점을 채움 |
 | 2026-12-20 | 최종 검토 지적 반영 | `app/graph/nodes.py`, `app/graph/build.py`, `web/app.js`, `tests/test_graph.py`, `AGENTS.md` | 보완 단계가 웹 출처 없이 강의자료만으로 쓴 답도 근거 검증을 거치게 하고, 보완 단계를 알린 뒤에는 답을 다시 보내 진행 표시가 남지 않게 수정. 현재 상태 문서 갱신 |
 | 2026-12-20 | 답 모델 교체 조사 내용을 문서로 저장, 강의자료 추가를 명령 하나로 묶기 | `docs/Solar_to_Claude.md`, `indexing/update.py`, `tests/test_indexing_update.py`, `AGENTS.md` | 답 모델을 Claude 로 바꿀 때 고칠 파일과 확인할 것을 정리한 문서 작성. 새 강의자료를 개발 DB 와 운영 DB 에 차례로 넣는 `indexing.update` 명령과 테스트 추가 |
+| 2026-12-20 | 작업 브랜치를 main 에 합치고, "가장 최근 수업" 질문 처리를 할 일로 기록 | `AGENTS.md` | "가장 최근 수업"을 물으면 가장 최신 강의자료로 답하는 기능을 할 일에 추가 |
