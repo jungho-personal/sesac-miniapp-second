@@ -41,6 +41,7 @@
 - 실제 DB 테스트: `uv run pytest -m db`
 - 표 만들기: `uv run python -m indexing.setup_db`
 - 인덱싱: `uv run python -m indexing.run` (`--dry-run`, `--only <파일>`, `--rebuild`, `--include-notices`)
+- 새 강의자료 추가: `uv run python -m indexing.update` (`--dry-run`, `--yes`, `--only <파일>`). 개발 DB 에 넣고 운영 DB 에도 넣는다. 배포는 필요 없다. `--dry-run` 이 아닌 실행은 운영 DB 를 바꾸므로 사용자가 직접 실행한다
 - 허용 목록: `uv run python -m indexing.allow add|remove|list <GitHub 아이디>`
 - 가입: `.env` 의 `INVITE_CODE`(초대 코드, 비우면 꺼짐)와 `ADMIN_LOGINS`(관리자 아이디, 쉼표 구분). 초대 코드 값은 코드, 문서, 답에 적지 않는다
 - 평가: `uv run python -m eval.run_eval` (`--no-judge` 는 무료, 판사 평가는 설정 하나에 2~4달러. 긴 유료 실행은 중간 저장과 `--resume` 을 쓴다)
@@ -57,5 +58,5 @@
 - 배포 완료(2026-12-18): Railway 프로젝트의 `review-helper` 서비스, 스키마 `review`, 주소는 README 의 "공개 URL". `main` 에 푸시하면 자동으로 배포된다(2026-12-18 에 `feature/review-helper` 를 `main` 에 합쳤다). 그래서 `main` 에 합치거나 푸시하기 전에 사용자에게 확인한다. 배포는 `/readyz`(DB 연결 확인)가 200 이어야 새 버전으로 바뀐다. DB 는 내부망 주소로 붙는다. 운영 변수는 Railway 대시보드에 있고 로컬 `.env` 와 다르다(OAuth 앱, JWT 비밀값이 따로다)
 - 계획의 Task 14개와 최종 검토를 모두 마쳤다. 테스트 입력과 결과는 `requirements.md` 와 README 의 "테스트 결과"에 있다
 - 미뤄 둔 작은 지적: 유사도가 낮아 바로 보완 단계로 갈 때 진행 표시 문구가 바뀌지 않는다. `/readyz` 가 요청마다 DB 연결을 하나 쓴다(결과를 몇 초 기억해 두면 된다). 보완 단계에 강의 근거 전체가 넘어가 웹 검색어에 강의 문장이 섞일 수 있다
-- 할 일(사용자가 미뤄 둠): 답 생성 모델을 Solar 에서 Claude 로 바꾸기. 추천은 `claude-haiku-5-5`, 부족하면 `claude-sonnet-5-5`. `app/models.py` 의 답 모델이 Solar 전용이라 코드 수정이 필요하고, 바꾸면 README 의 평가 점수를 다시 재야 한다
+- 할 일(사용자가 미뤄 둠): 답 생성 모델을 Solar 에서 Claude 로 바꾸기. 추천은 `claude-haiku-5-5`, 부족하면 `claude-sonnet-5-5`. 고칠 파일과 확인할 것은 `docs/Solar_to_Claude.md` 에 정리했다
 - 알려진 점: 웹 검색 도구는 기본 버전(`web_search_20250305`)을 쓴다(최신 버전은 느리고 출처가 붙지 않았다). `review_dev` 에 시험용 사용자 `dev-tester` 가 남아 있다(허용 목록에는 없다)

@@ -31,7 +31,7 @@ GitHub 로 로그인한 뒤 초대 코드를 넣은 수강생만 이용할 수 �
 | 13 | 골든셋 평가(RAGAS 지표) | 완료 |
 | 14 | 요구사항·문서 마무리 | 완료 |
 
-- 자동 테스트: 단위 테스트 148개, 실제 DB 테스트 12개가 통과합니다.
+- 자동 테스트: 단위 테스트 156개, 실제 DB 테스트 12개가 통과합니다.
 - 최종 검토(2026-12-20): 새 검토자가 배포 전 검토 이후 바뀐 코드를 보았고, 접근 제한과 화면 출력에서는 문제를 찾지 못했습니다. 지적된 두 가지(보완 단계가 강의자료만으로 쓴 답이 근거 검증을 거치지 않던 것, 보완에 실패하면 진행 표시가 화면에 남던 것)를 고쳤습니다.
 - 배포 전 검토(2026-12-18): 새 검토자가 전체 코드를 보았고, 로그인 없이 강의 내용에 닿는 경로는 찾지 못했습니다. 지적된 초대 코드 시도 제한, 계정 식별, 사용 한도, DB 연결 점유 문제를 고쳤습니다.
 - 설계 문서: `docs/superpowers/specs/2026-12-18-review-helper-design.md`
@@ -65,12 +65,14 @@ GitHub 로 로그인한 뒤 초대 코드를 넣은 수강생만 이용할 수 �
 | app/graph/ | `web_agent.py` | 강의자료에 없는 질문을 웹 검색으로 답하는 에이전트입니다. |
 | app/quiz/ | `service.py` | 문제 만들기와 채점입니다. |
 | indexing/ | `run.py` | 강의 PDF 를 DB 에 넣는 명령입니다(로컬에서 실행). |
+| indexing/ | `update.py` | 새 강의자료를 개발 DB 와 운영 DB 에 한 번에 넣는 명령입니다. |
 | indexing/ | `parse.py`, `chunking.py`, `naming.py` | 문서 파싱, 청크 나누기, 파일 이름 해석입니다. |
 | indexing/ | `setup_db.py`, `create_role.py`, `allow.py` | 표 만들기, 전용 DB 계정 만들기, 허용 목록 관리입니다. |
 | web/ | `index.html`, `app.js`, `style.css` | 빌드 없이 제공하는 화면입니다. |
 | eval/ | `make_golden.py`, `run_eval.py` | 골든셋 초안 만들기와 평가 실행입니다. |
 | tests/ | `test_*.py` | 자동 테스트입니다. |
 | docs/superpowers/ | `specs/`, `plans/` | 설계 문서와 구현 계획입니다. |
+| docs/ | `Solar_to_Claude.md` | 답 생성 모델을 Claude 로 바꿀 때의 작업 목록입니다(조사만 함). |
 
 강의 PDF, 파싱 결과, 평가용 골든셋은 저장소에 올리지 않습니다(`.gitignore`).
 
@@ -190,7 +192,18 @@ START → classify ─┬─ day_summary ─────────────
 6. 서버 실행: `uv run python dev_server.py` 후 `http://localhost:8000`
 7. 테스트: `uv run pytest -m "not db and not live"` (실제 DB 테스트는 `uv run pytest -m db`)
 
-새 강의자료가 생기면 `N일차 제목.pdf` 이름으로 강의자료 폴더에 넣고 4번 명령만 다시 실행하면 됩니다.
+### 새 강의자료 추가하기
+
+1. PDF 를 `N일차 제목.pdf` 이름으로 강의자료 폴더(`LECTURE_DIR`)에 넣습니다.
+2. `uv run python -m indexing.update` 를 실행합니다.
+
+이 명령은 새 파일과 바뀐 파일을 찾아 할 일을 먼저 보여 주고, 물어본 뒤 개발 DB 와 운영 DB 에 차례로 넣습니다. 이미 넣은 파일은 건너뜁니다. 개발 DB 에서 실패하면 운영 DB 는 건드리지 않습니다. 앱은 질문마다 DB 를 읽으므로 넣고 나면 바로 반영되고, 배포는 필요 없습니다.
+
+- `--dry-run`: 할 일만 보고 끝냅니다.
+- `--yes`: 묻지 않고 바로 넣습니다.
+- `--only "파일 이름.pdf"`: 그 파일만 처리합니다.
+
+로컬 컴퓨터에서 DB 에 붙어야 하므로 DB 의 외부 접속 주소가 켜져 있어야 합니다.
 
 ### 환경 변수
 
@@ -237,7 +250,7 @@ START → classify ─┬─ day_summary ─────────────
 - 2~13번은 화면을 눌러 본 것이 아니라 같은 API 를 직접 호출해 확인했습니다(화면에서 누르는 흐름은 앞 단계에서 로컬 브라우저로 확인).
 - 휴대폰 폭 화면, 다른 사이트에 iframe 으로 넣었을 때의 로그인은 확인하지 않았습니다.
 
-자동 테스트는 단위 테스트 148개, 실제 DB 테스트 12개가 통과합니다.
+자동 테스트는 단위 테스트 156개, 실제 DB 테스트 12개가 통과합니다.
 
 ### 자가 채점
 
@@ -299,3 +312,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-18 | 작업 브랜치를 main 에 합치고, 시험 푸시로 재빌드 확인 | `AGENTS.md` | `feature/review-helper` 를 `main` 에 합치고 Railway 배포 브랜치를 `main` 으로 변경, 배포 방식과 브랜치 규칙을 문서에 반영 |
 | 2026-12-20 | 남은 작업(요구사항·문서 마무리) 진행 | `requirements.md` | 기획 정리, 요구사항 체크리스트 13개, 테스트 입력 13개를 작성. README 에 환경 변수 표, 테스트 결과, 자가 채점을 채움 |
 | 2026-12-20 | 최종 검토 지적 반영 | `app/graph/nodes.py`, `app/graph/build.py`, `web/app.js`, `tests/test_graph.py`, `AGENTS.md` | 보완 단계가 웹 출처 없이 강의자료만으로 쓴 답도 근거 검증을 거치게 하고, 보완 단계를 알린 뒤에는 답을 다시 보내 진행 표시가 남지 않게 수정. 현재 상태 문서 갱신 |
+| 2026-12-20 | 답 모델 교체 조사 내용을 문서로 저장, 강의자료 추가를 명령 하나로 묶기 | `docs/Solar_to_Claude.md`, `indexing/update.py`, `tests/test_indexing_update.py`, `AGENTS.md` | 답 모델을 Claude 로 바꿀 때 고칠 파일과 확인할 것을 정리한 문서 작성. 새 강의자료를 개발 DB 와 운영 DB 에 차례로 넣는 `indexing.update` 명령과 테스트 추가 |
