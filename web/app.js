@@ -324,6 +324,8 @@ async function sendQuestion(text) {
       } else if (name === "sources") {
         wrap.append(renderSources(data));
       } else if (name === "done") {
+        // 진행 표시가 답 아래에 남아 있으면 지운다
+        if (answer && bubble.querySelector(".thinking")) renderRich(bubble, answer);
         if (data.can_quiz) showQuizStart();
       } else if (name === "error") {
         wrap.classList.add("error");

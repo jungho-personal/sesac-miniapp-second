@@ -226,10 +226,21 @@ async def test_partial_answer_is_supplemented_from_web_with_both_sources():
 
 async def test_supplement_answer_from_lecture_only_is_kept_as_lecture_answer():
     """보완 단계가 강의자료만으로 답했으면 버리지 않고 강의 답으로 보여 준다."""
-    graph, _, _, _ = make(QA, grounds=(BAD, BAD), web_fn=lecture_web(text="강의로 답합니다 [근거 2].", sources=[]))
+    ok = {"reason": "ok", "unsupported": "", "grounded": True}
+    graph, decision, _, _ = make(QA, grounds=(BAD, BAD, ok),
+                                 web_fn=lecture_web(text="강의로 답합니다 [근거 2].", sources=[]))
     out = await run(graph, "검증에서 두 번 떨어진 질문")
     assert out["route"] == "lecture_qa" and out["answer"] == "강의로 답합니다 [근거 2]."
     assert [c["n"] for c in out["cited"]] == [2] and out["web_sources"] == []
+    assert decision.count("GroundCheck") == 3  # 강의 답으로 보여 주기 전에 근거 검증을 거친다
+
+
+async def test_supplement_answer_from_lecture_only_is_dropped_when_not_grounded():
+    """웹 출처 없이 강의 답으로 보여 줄 글이 근거 검증에서 떨어지면 쓰지 않는다."""
+    graph, _, _, _ = make(QA, grounds=(BAD, BAD, BAD),
+                          web_fn=lecture_web(text="지어낸 문장입니다 [근거 2].", sources=[]))
+    out = await run(graph, "검증에서 두 번 떨어진 질문")
+    assert out["answer"] == NO_EVIDENCE and out["cited"] == []
 
 
 async def test_supplement_without_any_source_is_dropped():
@@ -257,6 +268,20 @@ async def test_stream_tells_screen_when_supplement_starts():
                           web_fn=lecture_web())
     kinds = [(e["type"], e.get("stage")) for e in [e async for e in stream_answer(graph, "t-stage", "질문")]]
     assert ("stage", "web") in kinds and kinds.index(("stage", "web")) < kinds.index(("final", None))
+
+
+async def test_stream_resends_answer_after_supplement_stage():
+    """보완 단계를 알린 뒤에는 답을 다시 보내, 화면이 진행 표시를 지우고 최종 답을 그리게 한다(보완에 실패해 답이 그대로여도)."""
+    async def web_fn(question, documents):
+        raise RuntimeError("검색 실패")
+
+    partial = "앞부분만 답합니다 [근거 1]. 나머지는 강의자료에서 찾을 수 없습니다."
+    graph, _, _, _ = make(QA, texts=(partial,), grounds=({"reason": "ok", "grounded": True, "missing": True},),
+                          web_fn=web_fn)
+    events = [e async for e in stream_answer(graph, "t-stage3", "질문")]
+    kinds = [e["type"] for e in events]
+    after = [e for e in events[kinds.index("stage") + 1:] if e["type"] in ("reset", "token")]
+    assert [e["type"] for e in after] == ["reset", "token"] and after[1]["text"] == partial
 
 
 async def test_stream_hides_refusal_sentence_before_supplement():

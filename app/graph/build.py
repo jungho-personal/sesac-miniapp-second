@@ -73,6 +73,7 @@ async def stream_answer(graph, thread_id: str, question: str) -> AsyncIterator[d
     """
     config = {"configurable": {"thread_id": thread_id}}
     streamed = ""
+    staged = False
     last_answer = ""
     final: dict = {}
     route = ""
@@ -107,14 +108,16 @@ async def stream_answer(graph, thread_id: str, question: str) -> AsyncIterator[d
                 # 다음이 보완 단계면 미리 알린다(오래 걸려서 화면이 진행 표시를 띄운다)
                 to_web = refused or update.get("missing") or (not grounded and update.get("retry_count", 0) > MAX_RETRY)
                 if route == "lecture_qa" and to_web:
+                    staged = True
                     yield {"type": "stage", "stage": "web"}
             elif node == "finalize":
                 final = update
 
     answer = final.get("answer", "")
-    if streamed.strip() != answer.strip():
-        # 토큰으로 흘려보내지 못한 답(짧은 안내, 웹 답, 정해 둔 문장)은 한 번에 보낸다
-        if streamed:
+    if staged or streamed.strip() != answer.strip():
+        # 토큰으로 흘려보내지 못한 답(짧은 안내, 웹 답, 정해 둔 문장)은 한 번에 보낸다.
+        # 보완 단계를 알렸으면 답이 그대로여도 다시 보내, 화면이 진행 표시를 지우게 한다.
+        if staged or streamed:
             yield {"type": "reset"}
         yield {"type": "token", "text": answer}
     state = await graph.aget_state(config)

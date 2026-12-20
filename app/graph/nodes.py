@@ -140,6 +140,19 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
         return {"documents": _numbered(r.docs), "picked": [d.chunk_id for d in r.cited],
                 "top_similarity": r.top_similarity}
 
+    async def verify(text: str, documents: list[dict]) -> tuple[bool, bool]:
+        """답이 근거로 뒷받침되는지(grounded)와, 답이 일부를 못 찾았다고 했는지(missing)를 돌려준다."""
+        try:
+            g = await models.decision.with_structured_output(GroundCheck).ainvoke(
+                [("system", GROUND_CHECK_SYSTEM),
+                 ("human", f"{format_evidence(documents)}\n\n[답변]\n{text}")]
+            )
+            # 근거에 없는 문장을 짚지 못한 탈락은 탈락으로 치지 않는다(이유는 "문제없음"인데 판정만 false 인 경우가 있었다)
+            return g.grounded or not g.unsupported.strip(), g.missing
+        except Exception as e:
+            log.warning("근거 검증 실패: %s", type(e).__name__)
+            return True, False  # 검수 호출이 실패하면 답을 버리지 않는다(답 프롬프트가 이미 근거로 제한한다)
+
     async def web(state: GraphState) -> dict:
         """보완 단계. 이미 찾은 강의 근거를 넘겨주고, 모자란 부분은 강의 재검색과 웹 검색으로 채운다."""
         nothing = {"route": "web", "answer": NO_EVIDENCE, "grounded": True, "documents": [], "web_sources": []}
@@ -158,7 +171,9 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
         from_lecture = bool(_cited(text, docs))
         if not text or not (found.sources or from_lecture):
             return failed  # 강의 근거도 웹 출처도 붙지 않은 답은 쓰지 않는다
-        if not found.sources:  # 강의자료만으로 답했다. 강의 답으로 보여 준다
+        if not found.sources:  # 강의자료만으로 답했다. 강의 답으로 보여 주므로 같은 근거 검증을 거친다
+            if not (await verify(text, docs))[0]:
+                return failed
             return {"route": "lecture_qa", "answer": text, "grounded": True, "documents": docs, "web_sources": []}
         notice = MIXED_NOTICE if from_lecture else WEB_NOTICE
         return {"route": "web", "answer": f"{notice}\n\n{text}", "grounded": True, "documents": docs,
@@ -176,17 +191,7 @@ def make_nodes(models, settings, pool, retrieve_fn, fetch_day_fn, web_fn=None):
         text = state["answer"]
         if text == NO_EVIDENCE:
             return {"grounded": True}
-        try:
-            g = await models.decision.with_structured_output(GroundCheck).ainvoke(
-                [("system", GROUND_CHECK_SYSTEM),
-                 ("human", f"{format_evidence(state['documents'])}\n\n[답변]\n{text}")]
-            )
-            # 근거에 없는 문장을 짚지 못한 탈락은 탈락으로 치지 않는다(이유는 "문제없음"인데 판정만 false 인 경우가 있었다)
-            grounded = g.grounded or not g.unsupported.strip()
-            missing = g.missing
-        except Exception as e:
-            log.warning("근거 검증 실패: %s", type(e).__name__)
-            grounded, missing = True, False  # 검수 호출이 실패하면 답을 버리지 않는다(답 프롬프트가 이미 근거로 제한한다)
+        grounded, missing = await verify(text, state["documents"])
         if grounded:
             return {"grounded": True, "missing": missing}
         return {"grounded": False, "retry_count": state.get("retry_count", 0) + 1}
