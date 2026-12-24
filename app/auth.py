@@ -189,6 +189,34 @@ async def list_members(conn) -> list[dict]:
     ]
 
 
+async def member_stats(conn, login: str) -> dict | None:
+    """가입자 한 명의 이용 횟수. 대화 내용은 읽지 않는다. 목록에 없는 아이디면 None."""
+    cur = await conn.execute(
+        # 사용자는 GitHub 번호로 찾는다. 아직 번호를 묶지 않은 줄만 아이디로 찾는다
+        "WITH who AS (SELECT u.id FROM allowed_logins a JOIN users u "
+        "  ON u.github_id = a.github_id OR (a.github_id IS NULL AND lower(u.login) = a.login) "
+        "  WHERE a.login = %(login)s ORDER BY u.id DESC LIMIT 1), "
+        "msg AS (SELECT m.thread_id, m.role, m.created_at FROM messages m "
+        "  JOIN conversations c ON c.thread_id = m.thread_id WHERE c.user_id IN (SELECT id FROM who)), "
+        "quiz AS (SELECT id, score, created_at FROM quizzes WHERE user_id IN (SELECT id FROM who)) "
+        "SELECT (SELECT count(DISTINCT thread_id) FROM msg), "
+        "  (SELECT count(*) FROM msg WHERE role = 'user'), "
+        "  (SELECT count(*) FROM quiz), "
+        "  (SELECT count(*) FROM quiz_questions WHERE quiz_id IN (SELECT id FROM quiz)), "
+        "  (SELECT count(score) FROM quiz), "
+        "  GREATEST((SELECT max(created_at) FROM msg), (SELECT max(created_at) FROM quiz)) "
+        "FROM allowed_logins WHERE login = %(login)s",
+        {"login": login.lower()},
+    )
+    r = await cur.fetchone()
+    if r is None:
+        return None
+    return {
+        "login": login.lower(), "conversations": r[0], "questions": r[1], "quizzes": r[2],
+        "quiz_questions": r[3], "submitted": r[4], "last_at": r[5].isoformat() if r[5] else None,
+    }
+
+
 async def set_blocked(conn, login: str, blocked: bool) -> bool:
     """목록에 있는 아이디면 차단 여부를 바꾸고 True 를 돌려준다."""
     cur = await conn.execute(

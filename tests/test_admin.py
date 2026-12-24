@@ -30,6 +30,9 @@ def setup(monkeypatch):
     async def members(conn):
         return [{"login": "tester-a", "blocked": False, "via": "invite", "created_at": "2026-12-18T00:00:00+00:00"}]
 
+    async def stats(conn, login):
+        return {"login": login, "conversations": 2} if login == "tester-a" else None
+
     async def set_blocked(conn, login, blocked):
         calls.append((login, blocked))
         return login != "nobody"
@@ -38,6 +41,7 @@ def setup(monkeypatch):
         return True
 
     monkeypatch.setattr(auth, "list_members", members)
+    monkeypatch.setattr(auth, "member_stats", stats)
     monkeypatch.setattr(auth, "set_blocked", set_blocked)
     monkeypatch.setattr(auth, "still_allowed", yes)
 
@@ -79,3 +83,12 @@ def test_admin_cannot_block_self(setup):
     c, h, calls = setup
     assert c.post("/api/admin/members/boss-a/block", headers=h("boss-a")).status_code == 400
     assert calls == []
+
+
+def test_member_stats_is_admin_only(setup):
+    c, h, _ = setup
+    url = "/api/admin/members/Tester-A/stats"
+    assert c.get(url).status_code == 401
+    assert c.get(url, headers=h("tester-a")).status_code == 403
+    assert c.get(url, headers=h("boss-a")).json() == {"login": "tester-a", "conversations": 2}
+    assert c.get("/api/admin/members/nobody/stats", headers=h("boss-a")).status_code == 404

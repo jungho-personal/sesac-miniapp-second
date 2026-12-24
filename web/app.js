@@ -2,7 +2,8 @@
 // 모델이 쓴 글과 근거 글은 반드시 textContent 로 넣는다(innerHTML 금지).
 
 const TOKEN_KEY = "review_token";
-const state = { token: localStorage.getItem(TOKEN_KEY), threadId: null, busy: false };
+const state = { token: localStorage.getItem(TOKEN_KEY), threadId: null, busy: false, view: 0, reader: null };
+// view 는 대화 화면을 옮길 때마다 오르는 번호다. 기다리는 사이 번호가 바뀌었으면 그 응답은 그리지 않는다.
 const $ = (id) => document.getElementById(id);
 
 function el(tag, cls, text) {
@@ -128,6 +129,8 @@ window.addEventListener("message", (event) => {
 });
 
 function logout() {
+  leaveView();
+  closeMember();
   state.token = null;
   state.threadId = null;
   localStorage.removeItem(TOKEN_KEY);
@@ -154,27 +157,71 @@ async function loadConversations() {
   return list;
 }
 
+// 보던 대화를 떠난다. 답은 서버가 계속 만들고, 화면만 그만 받는다.
+function leaveView() {
+  state.view += 1;
+  state.reader?.cancel().catch(() => {});
+  state.reader = null;
+  setBusy(false);
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  $("send").disabled = busy;
+}
+
 async function openConversation(threadId) {
+  leaveView();
+  const view = state.view;
   state.threadId = threadId;
   $("sidebar").classList.remove("open");
   showTab("chat");
   clearQuiz();
-  const messages = await apiJson(`/api/conversations/${threadId}/messages`);
   const box = $("messages");
-  box.replaceChildren();
-  if (!messages.length) box.append(emptyHint());
-  let canQuiz = false;
-  for (const m of messages) {
-    renderMessage(m);
-    if (m.role === "assistant" && m.sources && (m.sources.cited || []).length) canQuiz = true;
+  setBusy(true);  // 답을 만드는 중인지 알기 전에는 보내지 않는다
+  try {
+    let messages = await apiJson(`/api/conversations/${threadId}/messages`);
+    let live = null;
+    if (messages.at(-1)?.role === "user") {
+      live = await api(`/api/conversations/${threadId}/stream`);
+      if (live.status !== 200) {
+        live = null;  // 그 사이 답이 끝났을 수 있어 한 번 더 읽는다
+        messages = await apiJson(`/api/conversations/${threadId}/messages`);
+      }
+    }
+    if (view !== state.view) {
+      live?.body.cancel().catch(() => {});
+      return;
+    }
+    box.replaceChildren();
+    if (!messages.length) box.append(emptyHint());
+    for (const m of messages) renderMessage(m);
+    scrollDown();
+    loadConversations().catch(() => {});
+    refreshQuiz();
+    if (live) {
+      const { wrap, bubble } = renderMessage({ role: "assistant", content: "" });
+      bubble.replaceChildren(thinking("답을 만드는 중…"));
+      scrollDown();
+      await showAnswer(live, wrap, bubble, view);
+    } else if (messages.at(-1)?.role === "user") {
+      const { wrap, bubble } = renderMessage({ role: "assistant", content: "" });
+      wrap.classList.add("error");
+      bubble.textContent = "이 질문에는 답을 만들지 못했습니다. 다시 질문해 주세요.";
+      scrollDown();
+    }
+  } catch (err) {
+    if (view === state.view && !(err instanceof AuthError)) {
+      box.replaceChildren(el("p", "notice", "대화를 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요."));
+    }
+  } finally {
+    if (view === state.view) setBusy(false);
   }
-  if (canQuiz) showQuizStart();
-  scrollDown();
-  loadConversations().catch(() => {});
 }
 
 function newConversation() {
   // 대화는 첫 질문을 보낼 때 만든다. 여기서 만들면 빈 대화가 목록에 쌓인다.
+  leaveView();
   state.threadId = null;
   $("sidebar").classList.remove("open");
   showTab("chat");
@@ -245,6 +292,7 @@ function scrollDown() {
 
 async function* readEvents(res) {
   const reader = res.body.getReader();
+  state.reader = reader;
   const decoder = new TextDecoder();
   let buffer = "";
   for (;;) {
@@ -272,23 +320,23 @@ async function* readEvents(res) {
 
 async function sendQuestion(text) {
   if (state.busy) return;
-  if (!state.threadId) {
-    const { thread_id } = await apiJson("/api/conversations", { method: "POST" });
-    state.threadId = thread_id;
-    $("messages").replaceChildren();
-  }
-  state.busy = true;
-  $("send").disabled = true;
-  clearQuiz();
+  const view = state.view;
+  let threadId = state.threadId;
+  setBusy(true);
+  if (!threadId) $("messages").replaceChildren();
+  // 풀던 문제는 그대로 두고, 끝난 문제와 버튼만 치운다
+  if (!$("quiz-area").querySelector(".quiz[data-open]")) clearQuiz();
   renderMessage({ role: "user", content: text });
   const { wrap, bubble } = renderMessage({ role: "assistant", content: "" });
   bubble.replaceChildren(thinking("질문을 살펴보는 중…"));
-  let started = false;
-  let answer = "";
   scrollDown();
 
   try {
-    const res = await api(`/api/conversations/${state.threadId}/messages`, {
+    if (!threadId) {
+      threadId = (await apiJson("/api/conversations", { method: "POST" })).thread_id;
+      if (view === state.view) state.threadId = threadId;
+    }
+    const res = await api(`/api/conversations/${threadId}/messages`, {
       method: "POST",
       body: JSON.stringify({ content: text }),
     });
@@ -296,7 +344,35 @@ async function sendQuestion(text) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.detail || "요청을 처리하지 못했습니다.");
     }
+    loadConversations().catch(() => {});  // 답이 끝나기 전에도 목록에서 돌아올 수 있게 한다
+    if (view !== state.view) {
+      res.body.cancel().catch(() => {});
+      return;
+    }
+    await showAnswer(res, wrap, bubble, view);
+  } catch (err) {
+    if (view === state.view && !(err instanceof AuthError)) {
+      wrap.classList.add("error");
+      bubble.textContent = err.message || "답변을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+      refreshQuiz();
+    }
+  } finally {
+    if (view === state.view) {
+      setBusy(false);
+      scrollDown();
+    }
+  }
+}
+
+// 답 이벤트를 받아 그린다. 질문을 보낸 화면과 돌아와서 이어 보는 화면이 함께 쓴다.
+async function showAnswer(res, wrap, bubble, view) {
+  const threadId = state.threadId;
+  let started = false;
+  let finished = false;
+  let answer = "";
+  try {
     for await (const { name, data } of readEvents(res)) {
+      if (view !== state.view) return;
       if (name === "route") {
         if (data.route === "web") {
           if (!wrap.querySelector(".tag")) wrap.prepend(el("div", "tag", "웹 검색으로 보완한 답"));
@@ -324,26 +400,30 @@ async function sendQuestion(text) {
       } else if (name === "sources") {
         wrap.append(renderSources(data));
       } else if (name === "done") {
+        finished = true;
         // 진행 표시가 답 아래에 남아 있으면 지운다
         if (answer && bubble.querySelector(".thinking")) renderRich(bubble, answer);
-        if (data.can_quiz) showQuizStart();
       } else if (name === "error") {
+        finished = true;
         wrap.classList.add("error");
         bubble.textContent = data.message;
       }
     }
-  } catch (err) {
-    if (!(err instanceof AuthError)) {
-      wrap.classList.add("error");
-      bubble.textContent = err.message || "답변을 받지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
-    }
+  } catch {
+    // 연결이 끊긴 것이다. 답은 서버에서 계속 만들고 있으므로 아래에서 다시 연다
   } finally {
     bubble.classList.remove("streaming");
-    state.busy = false;
-    $("send").disabled = false;
-    scrollDown();
-    if (state.token) loadConversations().catch(() => {});
   }
+  if (view !== state.view) return;
+  state.reader = null;
+  if (finished) {
+    refreshQuiz();
+    loadConversations().catch(() => {});
+    return;
+  }
+  bubble.replaceChildren(thinking("연결이 끊겨 다시 잇는 중…"));
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  if (view === state.view) await openConversation(threadId);
 }
 
 // ---------- 퀴즈 ----------
@@ -352,35 +432,57 @@ function clearQuiz() {
   $("quiz-area").replaceChildren();
 }
 
-function showQuizStart() {
+// 문제 풀기 영역은 서버가 알려 준 상태로만 그린다
+async function refreshQuiz() {
+  const view = state.view;
+  const threadId = state.threadId;
+  if (!threadId) return;
+  let quiz;
+  try {
+    quiz = await apiJson(`/api/conversations/${threadId}/quiz`);
+  } catch {
+    return;  // 버튼이 없을 뿐 대화는 계속할 수 있다
+  }
+  if (view !== state.view) return;
   const area = $("quiz-area");
-  if (area.querySelector(".quiz, .quiz-start")) return;
-  const b = el("button", "quiz-start", "이 대화로 문제 풀기");
+  const form = area.querySelector(".quiz");
+  if (quiz.making) {
+    area.replaceChildren(el("p", "hint", "문제를 만드는 중…"));
+    setTimeout(() => { if (view === state.view) refreshQuiz(); }, 2000);
+  } else if (quiz.open_quiz) {
+    if (form?.dataset.open !== String(quiz.open_quiz.quiz_id)) renderQuiz(quiz.open_quiz);
+  } else {
+    area.querySelectorAll(":scope > :not(.quiz)").forEach((n) => n.remove());
+    if (quiz.can_quiz) area.append(quizButton("이 대화로 문제 풀기"));
+    else if (quiz.quizzed) {
+      area.append(el("p", "hint", "새로 질문하면 문제를 다시 풀 수 있습니다. 푼 문제는 ‘내 퀴즈 기록’에 있습니다."));
+    }
+  }
+}
+
+function quizButton(label) {
+  const b = el("button", "quiz-start", label);
   b.addEventListener("click", startQuiz);
-  area.replaceChildren(b);
+  return b;
 }
 
 async function startQuiz() {
+  const view = state.view;
   const area = $("quiz-area");
   area.replaceChildren(el("p", "hint", "문제를 만드는 중…"));
   try {
     const quiz = await apiJson(`/api/conversations/${state.threadId}/quiz`, { method: "POST" });
-    renderQuiz(quiz);
+    if (view === state.view) renderQuiz(quiz);
   } catch (err) {
-    if (err instanceof AuthError) return;
-    area.replaceChildren(el("p", "notice", err.message));
-    showQuizRetry();
+    if (view !== state.view || err instanceof AuthError) return;
+    area.replaceChildren(el("p", "notice", err.message), quizButton("다시 시도"));
   }
 }
 
-function showQuizRetry() {
-  const b = el("button", "quiz-start", "다시 시도");
-  b.addEventListener("click", startQuiz);
-  $("quiz-area").append(b);
-}
-
 function renderQuiz(quiz) {
+  const view = state.view;
   const form = el("form", "quiz");
+  form.dataset.open = quiz.quiz_id;  // 제출하면 지운다
   form.append(el("h2", "", `문제 ${quiz.questions.length}개`));
   for (const q of quiz.questions) {
     const field = el("fieldset");
@@ -423,6 +525,7 @@ function renderQuiz(quiz) {
         body: JSON.stringify({ answers }),
       });
       showQuizResult(form, result);
+      if (view === state.view) refreshQuiz();
     } catch (err) {
       submit.disabled = false;
       if (!(err instanceof AuthError)) form.append(el("p", "notice", err.message));
@@ -433,6 +536,7 @@ function renderQuiz(quiz) {
 }
 
 function showQuizResult(form, result) {
+  delete form.dataset.open;
   form.querySelectorAll("input").forEach((i) => (i.disabled = true));
   form.querySelector("button[type=submit]").remove();
   form.querySelector("h2").textContent = `결과: ${result.total}문제 중 ${result.score}문제 정답`;
@@ -550,7 +654,8 @@ function syncSidebarLines() {
 // ---------- 화면 전환 ----------
 
 function showTab(name) {
-  for (const [tab, panel] of [["chat", "chat-panel"], ["quizzes", "quizzes-panel"], ["admin", "admin-panel"]]) {
+  closeMember();
+  for (const [tab, panel] of [["chat", "chat-panel"], ["quizzes", "quizzes-panel"], ["notices", "notices-panel"], ["admin", "admin-panel"]]) {
     $(panel).hidden = tab !== name;
     $(`tab-${tab}`).setAttribute("aria-selected", String(tab === name));
   }
@@ -571,7 +676,12 @@ async function loadMembers() {
     table.append(head);
     for (const m of list) {
       const row = el("tr");
-      row.append(el("td", "", m.login));
+      const who = el("button", "link", m.login);
+      who.title = "이용 현황 보기";
+      who.addEventListener("click", () => openMember(m, who));
+      const name = el("td");
+      name.append(who);
+      row.append(name);
       row.append(el("td", "", m.via === "invite" ? "초대 코드" : "직접 추가"));
       row.append(el("td", "", new Date(m.created_at).toLocaleDateString("ko-KR")));
       row.append(el("td", m.blocked ? "blocked" : "", m.blocked ? "차단됨" : "이용 중"));
@@ -599,6 +709,41 @@ async function loadMembers() {
   }
 }
 
+// 가입자를 누르면 오른쪽 창에 이용 횟수를 보여 준다. 대화 내용은 보여 주지 않는다.
+let memberOpener = null;
+
+async function openMember(member, opener) {
+  memberOpener = opener;
+  const panel = $("member-panel");
+  const body = $("member-body");
+  $("member-name").textContent = member.login;
+  body.replaceChildren(el("p", "hint", "불러오는 중…"));
+  panel.hidden = false;
+  $("member-close").focus();
+  try {
+    const st = await apiJson(`/api/admin/members/${encodeURIComponent(member.login)}/stats`);
+    if (memberOpener !== opener) return;  // 그 사이 다른 가입자를 눌렀거나 닫았다
+    const list = el("dl");
+    for (const [label, value] of [
+      ["대화", `${st.conversations}개`],
+      ["질문", `${st.questions}개`],
+      ["만든 퀴즈", `${st.quizzes}회 (${st.quiz_questions}문제)`],
+      ["제출한 퀴즈", `${st.submitted}회`],
+      ["최근 이용", st.last_at ? new Date(st.last_at).toLocaleString("ko-KR") : "아직 없음"],
+    ]) list.append(el("dt", "", label), el("dd", "", value));
+    body.replaceChildren(list);
+  } catch (err) {
+    if (memberOpener === opener && !(err instanceof AuthError)) body.replaceChildren(el("p", "notice", err.message));
+  }
+}
+
+function closeMember() {
+  if ($("member-panel").hidden) return;
+  $("member-panel").hidden = true;
+  memberOpener?.focus();
+  memberOpener = null;
+}
+
 async function start() {
   if (!state.token) return showLogin();
   try {
@@ -619,12 +764,28 @@ async function start() {
   }
 }
 
+// 맨 위 공지가 최신이다. 늘 열어 두고, 지난 공지는 접어 둔다
+function setupNotices() {
+  const latest = $("notices").querySelector(".news");
+  if (!latest) return;
+  latest.open = true;
+  latest.classList.add("latest");
+  const summary = latest.querySelector("summary");
+  summary.prepend(el("span", "badge", "최신"));
+  summary.tabIndex = -1;
+  summary.addEventListener("click", (event) => event.preventDefault());  // 닫히지 않게 한다
+}
+
+setupNotices();
 $("login-btn").addEventListener("click", login);
 $("logout").addEventListener("click", logout);
 $("new-chat").addEventListener("click", newConversation);
 $("menu").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+$("member-close").addEventListener("click", closeMember);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeMember(); });
 $("tab-chat").addEventListener("click", () => showTab("chat"));
 $("tab-quizzes").addEventListener("click", () => showTab("quizzes"));
+$("tab-notices").addEventListener("click", () => showTab("notices"));
 $("tab-admin").addEventListener("click", () => showTab("admin"));
 
 $("ask-form").addEventListener("submit", (event) => {

@@ -34,6 +34,7 @@
         <div class="tabs" role="tablist">
           <button id="tab-chat" role="tab" aria-selected="true">질문하기</button>
           <button id="tab-quizzes" role="tab" aria-selected="false">내 퀴즈 기록</button>
+          <button id="tab-notices" role="tab" aria-selected="false">공지사항</button>
           <button id="tab-admin" role="tab" aria-selected="false" hidden>가입자 관리</button>
         </div>
       </header>
@@ -54,8 +55,65 @@
         <div id="quiz-history" class="history"></div>
       </div>
 
+      <!-- 새 공지는 맨 위에 details 를 하나 더한다. 맨 위 것이 최신으로 늘 열려 있고 나머지는 접힌다(app.js).
+           서비스 이용에 관한 것만 적고 관리자 기능은 적지 않는다 -->
+      <div id="notices-panel" class="panel" hidden>
+        <div id="notices" class="history notices">
+          <details class="news">
+            <summary>
+              <time datetime="2026-12-24">2026년 12월 24일</time>
+              <h2>답변과 문제 풀기를 고쳤습니다</h2>
+            </summary>
+            <ul class="cards">
+              <li>
+                <h3>화면을 옮겨도 답변이 끊기지 않습니다</h3>
+                <p class="before"><b>문제</b> 답변을 만드는 중에 새로고침하거나 창을 닫으면 답변이 사라지고 질문 횟수만 줄었습니다.</p>
+                <p class="after"><b>변경</b> 화면을 옮기거나 닫아도 답변을 끝까지 만들어 저장합니다. 돌아오면 이어서 볼 수 있고, 그동안 다른 대화에서 질문할 수도 있습니다.</p>
+              </li>
+              <li>
+                <h3>새로 질문한 뒤에 문제를 다시 풀 수 있습니다</h3>
+                <p class="before"><b>문제</b> 문제를 푼 뒤 다른 화면에 다녀오면, 새로 질문하지 않아도 ‘이 대화로 문제 풀기’가 다시 켜졌습니다.</p>
+                <p class="after"><b>변경</b> 마지막 문제 풀이 뒤에 강의자료를 근거로 한 답변을 하나 이상 받아야 다시 켜집니다.</p>
+              </li>
+              <li>
+                <h3>풀던 문제를 이어서 풀 수 있습니다</h3>
+                <p class="before"><b>문제</b> 문제를 제출하지 않고 다른 화면에 다녀오면 풀던 문제가 사라졌습니다.</p>
+                <p class="after"><b>변경</b> 제출하지 않은 문제가 다시 나옵니다. 고르거나 적어 둔 답은 저장되지 않으니 다시 입력해 주세요.</p>
+              </li>
+            </ul>
+          </details>
+          <details class="news">
+            <summary>
+              <time datetime="2026-12-18">2026년 12월 18일</time>
+              <h2>복습 도우미를 열었습니다</h2>
+            </summary>
+            <ul class="cards">
+              <li>
+                <h3>강의 내용을 질문하세요</h3>
+                <p>강의자료를 근거로 답하고, 몇 일차 몇 쪽에서 나온 내용인지 함께 보여 줍니다.</p>
+              </li>
+              <li>
+                <h3>자료에 없는 내용은 웹에서 찾습니다</h3>
+                <p>수업과 관련 있지만 강의자료에 없는 내용은 웹 검색으로 보완하고 출처를 붙입니다.</p>
+              </li>
+              <li>
+                <h3>대화한 내용으로 문제를 풉니다</h3>
+                <p>3문제를 풀면 채점과 해설이 나오고, ‘내 퀴즈 기록’에서 다시 볼 수 있습니다.</p>
+              </li>
+            </ul>
+          </details>
+        </div>
+      </div>
+
       <div id="admin-panel" class="panel" hidden>
         <div id="admin-members" class="history"></div>
+        <aside id="member-panel" class="member" aria-labelledby="member-name" hidden>
+          <header>
+            <h2 id="member-name"></h2>
+            <button id="member-close">닫기</button>
+          </header>
+          <div id="member-body" aria-live="polite"></div>
+        </aside>
       </div>
     </section>
   </div>

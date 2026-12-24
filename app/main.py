@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.answers import AnswerJobs
 from app.api.admin import router as admin_router
 from app.api.chat import router as chat_router
 from app.api.quiz import router as quiz_router
@@ -43,6 +44,7 @@ def _lifespan(settings: Settings | None):
             app.state.graph = build_graph(models, s, pool, checkpointer, web_fn=make_web_fn(pool, models, s))
             yield
         finally:
+            await app.state.answer_jobs.close()  # 횟수를 되돌리려면 DB 연결이 살아 있어야 한다
             await pool.close()
 
     return lifespan
@@ -52,6 +54,8 @@ def create_app(settings: Settings | None = None, with_lifespan: bool = True) -> 
     # API 문서 화면은 공개 주소에서 열지 않는다
     app = FastAPI(lifespan=_lifespan(settings) if with_lifespan else None,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.answer_jobs = AnswerJobs()
+    app.state.quiz_making = set()  # 퀴즈를 만드는 중인 대화
     if settings:
         app.state.settings = settings
 

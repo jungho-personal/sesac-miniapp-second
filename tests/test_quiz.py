@@ -92,8 +92,9 @@ async def test_grade_short_empty_answer_is_wrong_without_model_call():
 class FakeQuizStore:
     def __init__(self, cited=True, used=0):
         self.used = used
+        self.answers = 1 if cited else 0  # 강의 근거가 있는 답의 수
+        self.answers_at_quiz = 0  # 마지막 퀴즈를 만들 때 본 답의 수
         self.threads = {THREAD: 1}
-        self.cited = cited
         self.quizzes = {}  # id -> dict
         self.next_id = 1
 
@@ -109,13 +110,19 @@ class FakeQuizStore:
     async def owns_thread(self, user_id, thread_id):
         return self.threads.get(thread_id) == user_id
 
-    async def has_lecture_sources(self, thread_id):
-        return self.cited
+    async def quiz_state(self, thread_id):
+        mine = [k for k, v in self.quizzes.items() if v["thread_id"] == thread_id]
+        last = max(mine, default=None)
+        return {
+            "quiz_id": last, "score": self.quizzes[last]["score"] if last else None,
+            "has_sources": self.answers > 0, "fresh": self.answers > self.answers_at_quiz, "now": self.answers,
+        }
 
     async def recent_chunks(self, thread_id, limit=8):
         return CHUNKS
 
-    async def create_quiz(self, user_id, thread_id, items):
+    async def create_quiz(self, user_id, thread_id, items, created_at):
+        self.answers_at_quiz = created_at
         qid = self.next_id
         self.next_id += 1
         questions = [
@@ -332,3 +339,70 @@ async def test_quiz_detail_of_other_user_is_404():
         quiz = await make_quiz(c)
     async with client_for(build(store, m, user=OTHER)) as c:
         assert (await c.get(f"/api/quizzes/{quiz['quiz_id']}")).status_code == 404
+
+
+# ---------- 다시 만들 수 있는 조건 ----------
+
+
+async def submit_all(c, quiz):
+    return await c.post(f"/api/quizzes/{quiz['quiz_id']}/submit", json={"answers": {}})
+
+
+async def test_second_quiz_needs_a_new_answer():
+    store = FakeQuizStore()
+    async with client_for(build(store, models([choice()]))) as c:
+        url = f"/api/conversations/{THREAD}/quiz"
+        assert (await c.get(url)).json() == {"making": False, "can_quiz": True, "quizzed": False, "open_quiz": None}
+        await submit_all(c, await make_quiz(c))
+        assert (await c.get(url)).json() == {"making": False, "can_quiz": False, "quizzed": True, "open_quiz": None}
+        r = await c.post(url)
+        assert r.status_code == 409 and r.json()["detail"] == "새로 질문한 뒤에 다시 문제를 풀 수 있습니다."
+        assert store.used == 1
+        store.answers += 1
+        assert (await c.get(url)).json()["can_quiz"] is True
+        assert (await c.post(url)).status_code == 200
+
+
+async def test_unsubmitted_quiz_is_resumed_not_remade():
+    store = FakeQuizStore()
+    async with client_for(build(store, models([choice()]))) as c:
+        first = await make_quiz(c)
+        state = (await c.get(f"/api/conversations/{THREAD}/quiz")).json()
+        assert state["open_quiz"] == first and state["can_quiz"] is False
+        assert set(first["questions"][0]) == {"id", "seq", "kind", "question", "choices"}  # 정답은 가린다
+        store.answers += 1
+        assert await make_quiz(c) == first
+    assert store.used == 1 and len(store.quizzes) == 1
+
+
+async def test_quiz_is_not_made_twice_at_once(monkeypatch):
+    import asyncio
+
+    from app.api import quiz as api
+
+    entered, go = asyncio.Event(), asyncio.Event()
+
+    async def slow(chunks, m, n):
+        entered.set()
+        await go.wait()
+        return [QuizItem.model_validate(choice())]
+
+    monkeypatch.setattr(api, "generate_quiz", slow)
+    store = FakeQuizStore()
+    url = f"/api/conversations/{THREAD}/quiz"
+    async with client_for(build(store, models())) as c:
+        first = asyncio.create_task(c.post(url))
+        await entered.wait()
+        store.answers += 1  # 만드는 동안 끝난 답은 다음 퀴즈의 새 답이다
+        assert (await c.get(url)).json()["making"] is True
+        assert (await c.post(url)).status_code == 409
+        go.set()
+        quiz = (await first).json()
+        await submit_all(c, quiz)
+        state = (await c.get(url)).json()
+    assert store.used == 1 and state["making"] is False and state["can_quiz"] is True
+
+
+async def test_quiz_state_of_other_user_is_404():
+    async with client_for(build(FakeQuizStore(), models(), user=OTHER)) as c:
+        assert (await c.get(f"/api/conversations/{THREAD}/quiz")).status_code == 404

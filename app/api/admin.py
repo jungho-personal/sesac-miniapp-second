@@ -1,4 +1,4 @@
-"""관리자용: 가입자 목록 보기와 차단. 관리자는 ADMIN_LOGINS 에 적힌 GitHub 아이디다."""
+"""관리자용: 가입자 목록과 이용 횟수 보기, 차단. 관리자는 ADMIN_LOGINS 에 적힌 GitHub 아이디다."""
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -12,6 +12,15 @@ router = APIRouter()
 async def members(_: User = Depends(admin_user), pool=Depends(get_pool)):
     async with pool.connection() as conn:
         return await auth.list_members(conn)
+
+
+@router.get("/api/admin/members/{login}/stats")
+async def member_stats(login: str, _: User = Depends(admin_user), pool=Depends(get_pool)):
+    async with pool.connection() as conn:
+        stats = await auth.member_stats(conn, login.strip().lower())
+    if stats is None:
+        raise HTTPException(status_code=404, detail="목록에 없는 아이디입니다.")
+    return stats
 
 
 async def _set(login: str, blocked: bool, me: User, pool) -> dict:

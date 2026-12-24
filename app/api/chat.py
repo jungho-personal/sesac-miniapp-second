@@ -7,9 +7,10 @@ import uuid
 from typing import AsyncIterator, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
+from app.answers import AnswerJob, AnswerJobs
 from app.auth import User, current_user, get_pool
 from app.config import Settings, get_settings
 from app.api import usage
@@ -24,6 +25,7 @@ STREAM_TIMEOUT = 120  # 가장 긴 경로(검색 → 답 → 근거 검증 → �
 TITLE_LEN = 30
 ERROR_MESSAGE = "답변을 만드는 중 문제가 생겼습니다. 잠시 뒤 다시 시도해 주세요."
 BAD_QUESTION = "질문은 1자 이상 2,000자 이하로 적어 주세요."
+ALREADY_ANSWERING = "이 대화에서 답을 만드는 중입니다. 끝난 뒤에 질문해 주세요."
 LIMIT_REACHED = "오늘 질문 횟수를 모두 썼습니다. 내일 다시 이용해 주세요."
 
 
@@ -96,15 +98,6 @@ class ChatStore:
     async def refund_question(self, user_id: int) -> None:
         await usage.refund(self.pool, user_id)
 
-    async def has_lecture_sources(self, thread_id: str) -> bool:
-        async with self.pool.connection() as conn:
-            cur = await conn.execute(
-                "SELECT 1 FROM messages WHERE thread_id = %s AND role = 'assistant' "
-                "AND jsonb_array_length(COALESCE(sources->'cited', '[]'::jsonb)) > 0 LIMIT 1",
-                (thread_id,),
-            )
-            return await cur.fetchone() is not None
-
 
 # ---------- 의존성 (테스트에서 덮어쓴다) ----------
 
@@ -116,6 +109,10 @@ def get_store(pool=Depends(get_pool)) -> ChatStore:
 def get_answer_stream(request: Request) -> Callable[[str, str], AsyncIterator[dict]]:
     graph = request.app.state.graph
     return lambda thread_id, question: stream_answer(graph, thread_id, question)
+
+
+def get_answer_jobs(request: Request) -> AnswerJobs:
+    return request.app.state.answer_jobs
 
 
 # ---------- 라우트 ----------
@@ -190,54 +187,93 @@ async def ask(
     user: User = Depends(current_user),
     store=Depends(get_store),
     stream=Depends(get_answer_stream),
+    jobs: AnswerJobs = Depends(get_answer_jobs),
     settings: Settings = Depends(get_settings),
 ):
     question = body.content.strip()
     if not question or len(question) > MAX_QUESTION:
         raise HTTPException(status_code=400, detail=BAD_QUESTION)
     await _own_thread(store, user, thread_id)
-    # 받는 순간 차감한다. 답을 만들지 못하면 아래에서 되돌린다.
-    if not await store.reserve_question(user.id, settings.daily_question_limit):
-        raise HTTPException(status_code=429, detail=LIMIT_REACHED)
+    thread_id = _job_key(thread_id)
+    job = jobs.claim(thread_id)
+    if job is None:
+        raise HTTPException(status_code=409, detail=ALREADY_ANSWERING)
+    reserved = False
+    try:
+        # 받는 순간 차감한다. 답을 만들지 못하면 되돌린다.
+        reserved = await store.reserve_question(user.id, settings.daily_question_limit)
+        if not reserved:
+            raise HTTPException(status_code=429, detail=LIMIT_REACHED)
+        await store.add_message(thread_id, "user", question)
+        await store.set_title_if_empty(thread_id, question[:TITLE_LEN])
+    except BaseException:
+        job.finish()
+        if reserved:
+            await _refund(store, user.id)
+        raise
+    job.start(_answer_events(store, stream, user.id, thread_id, question))
+    return _sse_response(job)
 
-    await store.add_message(thread_id, "user", question)
-    await store.set_title_if_empty(thread_id, question[:TITLE_LEN])
 
-    async def events():
-        done = False
-        try:
-            async with asyncio.timeout(STREAM_TIMEOUT):
-                async for ev in stream(thread_id, question):
-                    kind = ev.get("type")
-                    if kind == "route":
-                        yield _sse("route", {"route": ev["route"]})
-                    elif kind == "token":
-                        yield _sse("token", {"text": ev["text"]})
-                    elif kind == "stage":
-                        yield _sse("stage", {"stage": ev["stage"]})
-                    elif kind == "reset":
-                        yield _sse("reset", {})
-                    elif kind == "final":
-                        sources = {"cited": ev["cited"], "web": ev["web"]}
-                        message_id = await store.add_message(
-                            thread_id, "assistant", ev["answer"], sources=sources, route=ev["route"]
-                        )
-                        await store.touch(thread_id)
-                        done = True
-                        can_quiz = await store.has_lecture_sources(thread_id)
-                        yield _sse("sources", sources)
-                        yield _sse("done", {"message_id": message_id, "can_quiz": can_quiz})
-        except Exception as e:  # 시간 초과 포함. 내용은 남기지 않고 종류만 기록한다
-            log.error("답변 스트림 실패: %s", type(e).__name__)
-            if not done:
-                try:
-                    await store.refund_question(user.id)  # 실패한 질문은 횟수에서 뺀다
-                except Exception as e2:
-                    log.error("횟수 되돌리기 실패: %s", type(e2).__name__)
-            yield _sse("error", {"message": ERROR_MESSAGE})
+@router.get("/api/conversations/{thread_id}/stream")
+async def follow_answer(
+    thread_id: str,
+    user: User = Depends(current_user),
+    store=Depends(get_store),
+    jobs: AnswerJobs = Depends(get_answer_jobs),
+):
+    """만드는 중인 답을 처음부터 이어 받는다. 만드는 답이 없으면 204."""
+    await _own_thread(store, user, thread_id)
+    job = jobs.get(_job_key(thread_id))
+    return _sse_response(job) if job else Response(status_code=204)
 
+
+def _job_key(thread_id: str) -> str:
+    """같은 대화를 다르게 적은 주소(대문자 등)도 한 작업으로 센다."""
+    return str(uuid.UUID(thread_id))
+
+
+def _sse_response(job: AnswerJob) -> StreamingResponse:
     return StreamingResponse(
-        events(),
+        job.follow(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+async def _refund(store, user_id: int) -> None:
+    try:
+        await store.refund_question(user_id)
+    except Exception as e:
+        log.error("횟수 되돌리기 실패: %s", type(e).__name__)
+
+
+async def _answer_events(store, stream, user_id: int, thread_id: str, question: str) -> AsyncIterator[str]:
+    """답을 만들어 저장하면서 화면에 보낼 이벤트를 낸다."""
+    done = False
+    try:
+        async with asyncio.timeout(STREAM_TIMEOUT):
+            async for ev in stream(thread_id, question):
+                kind = ev.get("type")
+                if kind == "route":
+                    yield _sse("route", {"route": ev["route"]})
+                elif kind == "token":
+                    yield _sse("token", {"text": ev["text"]})
+                elif kind == "stage":
+                    yield _sse("stage", {"stage": ev["stage"]})
+                elif kind == "reset":
+                    yield _sse("reset", {})
+                elif kind == "final":
+                    sources = {"cited": ev["cited"], "web": ev["web"]}
+                    message_id = await store.add_message(
+                        thread_id, "assistant", ev["answer"], sources=sources, route=ev["route"]
+                    )
+                    done = True
+                    await store.touch(thread_id)
+                    yield _sse("sources", sources)
+                    yield _sse("done", {"message_id": message_id})
+    except (Exception, asyncio.CancelledError) as e:  # 시간 초과와 서버 종료 포함. 종류만 기록한다
+        log.error("답변 스트림 실패: %s", type(e).__name__)
+        if not done:
+            await _refund(store, user_id)  # 실패한 질문은 횟수에서 뺀다
+        yield _sse("error", {"message": ERROR_MESSAGE})

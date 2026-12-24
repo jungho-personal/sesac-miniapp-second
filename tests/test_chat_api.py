@@ -1,6 +1,7 @@
 """대화 API 와 SSE 스트리밍 테스트. 그래프와 저장소는 가짜로 바꿔 끼운다."""
 
 import json
+import re
 import uuid
 
 import httpx
@@ -74,13 +75,6 @@ class FakeStore:
 
     async def refund_question(self, user_id):
         self.usage[user_id] = max(0, self.usage.get(user_id, 0) - 1)
-
-    async def has_lecture_sources(self, thread_id):
-        return any(
-            m["role"] == "assistant" and (m["sources"] or {}).get("cited")
-            for m in self.messages
-            if m["thread_id"] == thread_id
-        )
 
 
 CITED = [{"n": 1, "chunk_id": 7, "day": 3, "title": "t", "page": 2, "excerpt": "e"}]
@@ -184,7 +178,7 @@ async def test_stream_event_order():
     names = [n for n, _ in parse_sse(r.text)]
     assert names == ["route", "token", "token", "sources", "done"]
     events = dict(parse_sse(r.text))
-    assert events["done"]["can_quiz"] is True
+    assert events["done"] == {"message_id": 2}
     assert events["sources"]["cited"] == CITED
 
 
@@ -313,3 +307,84 @@ async def test_readyz_reports_db_connection_without_details():
         app.state.pool = BadPool()
         r = await c.get("/readyz")
         assert r.status_code == 503 and r.json() == {"ok": False} and "secret" not in r.text
+
+
+# ---------- 연결과 분리된 답 생성 ----------
+
+
+class SlowGraph:
+    """go 를 켤 때까지 첫 글자 뒤에서 멈춰 있는 가짜 그래프."""
+
+    def __init__(self):
+        import asyncio
+
+        self.started, self.go = asyncio.Event(), asyncio.Event()
+
+    async def __call__(self, thread_id, question):
+        yield {"type": "token", "text": "안녕"}
+        self.started.set()
+        await self.go.wait()
+        yield {"type": "final", "answer": "안녕하세요", "cited": CITED, "web": [], "route": "lecture_qa"}
+
+
+async def test_answer_survives_disconnect_and_can_be_followed_again():
+    import asyncio
+
+    store, graph = FakeStore(), SlowGraph()
+    t = await new_thread(store)
+    url = f"/api/conversations/{t}"
+    app = build(store, graph)
+    async with asyncio.timeout(10), client_for(app) as c:
+        first = asyncio.create_task(c.post(f"{url}/messages", json={"content": "질문"}))
+        await graph.started.wait()
+        first.cancel()  # 새로고침이나 탭 닫기
+        await asyncio.gather(first, return_exceptions=True)
+        busy = await c.post(f"{url}/messages", json={"content": "또"})
+        assert busy.status_code == 409 and store.usage[1] == 1
+        again = asyncio.create_task(c.get(f"{url}/stream"))
+        await asyncio.sleep(0.05)
+        graph.go.set()
+        names = [n for n, _ in parse_sse((await again).text)]
+        assert names == ["token", "sources", "done"]  # 처음부터 다시 받는다
+        assert (await c.get(f"{url}/stream")).status_code == 204
+    assert [m["role"] for m in store.messages] == ["user", "assistant"]
+
+
+async def test_stream_of_other_user_is_404():
+    store = FakeStore()
+    t = await store.create_conversation(999)
+    async with client_for(build(store, FakeGraph())) as c:
+        assert (await c.get(f"/api/conversations/{t}/stream")).status_code == 404
+
+
+async def test_limit_rejection_frees_the_conversation():
+    store = FakeStore()
+    t = await new_thread(store)
+    app = build(store, FakeGraph(), limit=0)
+    async with client_for(app) as c:
+        for _ in range(2):  # 두 번째도 409 가 아니라 429
+            assert (await c.post(f"/api/conversations/{t}/messages", json={"content": "하나"})).status_code == 429
+
+
+async def test_shutdown_refunds_unfinished_answer():
+    import asyncio
+
+    store, graph = FakeStore(), SlowGraph()
+    t = await new_thread(store)
+    app = build(store, graph)
+    async with asyncio.timeout(10), client_for(app) as c:
+        req = asyncio.create_task(c.post(f"/api/conversations/{t}/messages", json={"content": "질문"}))
+        await graph.started.wait()
+        await app.state.answer_jobs.close()
+        events = parse_sse((await req).text)
+    assert events[-1][0] == "error" and store.usage[1] == 0
+
+
+async def test_notices_tab_is_served():
+    async with client_for(build(None, None, user=None)) as c:
+        r = await c.get("/")
+    panel = r.text.split('id="notices-panel"')[1].split('id="admin-panel"')[0]
+    dates = re.findall(r'datetime="([\d-]+)"', panel)
+    assert dates == sorted(dates, reverse=True) and len(dates) == panel.count("<details")  # 최신이 맨 위
+    assert "<details open" not in panel  # 여는 것은 app.js 가 맨 위 하나만 한다
+    assert "문제 풀기" in panel and "관리자" not in panel and "가입자" not in panel

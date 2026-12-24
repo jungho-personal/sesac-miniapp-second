@@ -31,7 +31,7 @@
 - 모델이 쓴 글과 근거 글은 화면에 `textContent` 로 넣는다 (`innerHTML` 금지)
 - 허용·차단·사용자 판정은 GitHub 아이디가 아니라 계정 번호(`github_id`, `users.id`)로 한다. 아이디는 바뀌고 남이 가져갈 수 있다
 - 모델이나 외부 API 를 부르는 동안 DB 연결을 쥐고 있지 않는다. 한도 검사와 차감은 한 SQL 문장으로 한다
-- 서버는 한 대(`--workers 1`)로 띄운다. 초대 코드 시도 횟수와 허용 캐시를 메모리에 둔다
+- 서버는 한 대(`--workers 1`)로 띄운다. 초대 코드 시도 횟수, 허용 캐시, 만드는 중인 답(`app/answers.py`)과 퀴즈 표시를 메모리에 둔다
 
 ## 기술과 명령
 - Python 3.11, uv, FastAPI, LangGraph, LangChain, PostgreSQL + pgvector, 빌드 없는 정적 화면(`web/`)
@@ -45,7 +45,7 @@
 - 허용 목록: `uv run python -m indexing.allow add|remove|list <GitHub 아이디>`
 - 가입: `.env` 의 `INVITE_CODE`(초대 코드, 비우면 꺼짐)와 `ADMIN_LOGINS`(관리자 아이디, 쉼표 구분). 초대 코드 값은 코드, 문서, 답에 적지 않는다
 - 평가: `uv run python -m eval.run_eval` (`--no-judge` 는 무료, 판사 평가는 설정 하나에 2~4달러. 긴 유료 실행은 중간 저장과 `--resume` 을 쓴다)
-- 로컬 서버: `uv run python dev_server.py` (Windows 에서 `uvicorn` 을 직접 실행하면 DB 비동기 연결이 실패한다)
+- 로컬 서버: `uv run python dev_server.py` (Windows 에서 `uvicorn` 을 직접 실행하면 DB 비동기 연결이 실패한다). 로그인 버튼을 누르면 GitHub 없이 개발용 관리자 계정 `dev-tester` 로 들어간다(`review_dev` 에서만). 실제 GitHub 로그인은 `--github` 를 붙인다. 이 우회는 `dev_server.py` 에만 두고 `app/` 에 넣지 않는다
 
 ## 일하는 방식
 - 기능을 고칠 때는 실패하는 테스트를 먼저 쓰고, 통과시킨 뒤 전체 단위 테스트를 돌린다
@@ -57,6 +57,7 @@
 - 끝난 것: 설정, DB 스키마, 청크, 인덱싱(강의 파일 12개, 청크 308개, `review_dev`), 검색, LangGraph 라우터, 대화 API, 화면, 퀴즈, GitHub 로그인과 초대 코드, 가입자 관리, 웹 보완 검색, 골든셋 평가(결과는 README 의 "평가 결과")
 - 배포 완료(2026-12-18): Railway 프로젝트의 `review-helper` 서비스, 스키마 `review`, 주소는 README 의 "공개 URL". `main` 에 푸시하면 자동으로 배포된다(2026-12-18 에 `feature/review-helper` 를 `main` 에 합쳤다). 그래서 `main` 에 합치거나 푸시하기 전에 사용자에게 확인한다. 배포는 `/readyz`(DB 연결 확인)가 200 이어야 새 버전으로 바뀐다. DB 는 내부망 주소로 붙는다. 운영 변수는 Railway 대시보드에 있고 로컬 `.env` 와 다르다(OAuth 앱, JWT 비밀값이 따로다)
 - 계획의 Task 14개와 최종 검토를 모두 마쳤다. 테스트 입력과 결과는 `requirements.md` 와 README 의 "테스트 결과"에 있다
+- 작업 브랜치 `feature/background-answer`(2026-12-24, 아직 배포하지 않음): 화면 연결과 분리된 답 생성, 새 답이 있어야 다시 켜지는 퀴즈, 가입자별 이용 횟수, 공지사항 탭. 설계는 `docs/superpowers/specs/2026-12-24-background-answer-design.md`. 이용자에게 보이는 변경은 `web/index.html` 의 공지사항 맨 위에도 적는다(관리자 기능 제외, 맨 위가 최신으로 늘 열려 있고 나머지는 접힌다)
 - 미뤄 둔 작은 지적: 유사도가 낮아 바로 보완 단계로 갈 때 진행 표시 문구가 바뀌지 않는다. `/readyz` 가 요청마다 DB 연결을 하나 쓴다(결과를 몇 초 기억해 두면 된다). 보완 단계에 강의 근거 전체가 넘어가 웹 검색어에 강의 문장이 섞일 수 있다
 - 할 일(사용자가 미뤄 둠): 답 생성 모델을 Solar 에서 Claude 로 바꾸기. 추천은 `claude-haiku-5-5`, 부족하면 `claude-sonnet-5-5`. 고칠 파일과 확인할 것은 `docs/Solar_to_Claude.md` 에 정리했다
 - 할 일(수정 필요): "가장 최근 수업"이라고 물으면, 질문 시점 기준으로 가장 최신 강의자료를 확인해서 답하는 기능 추가. 지금은 일차 요약 경로로 가지만 일차 번호를 알 수 없어 "해당 일차 강의자료가 없습니다"라고 답한다(DB 에 들어 있는 가장 큰 일차를 찾아 쓰면 된다)
