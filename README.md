@@ -318,3 +318,4 @@ Coding Assistant AI 가 파일을 바꿀 때마다 아래 표에 한 줄씩 더�
 | 2026-12-24 | 로컬 개발 때 GitHub 로그인을 건너뛰게 변경 | `dev_server.py`, `tests/test_dev_server.py`, `AGENTS.md` | 로컬 서버에서는 로그인 버튼을 누르면 개발용 관리자 계정으로 바로 로그인(개발 스키마에서만, 배포 이미지에는 없음), `--github` 로 실제 로그인 시험, `PORT` 로 포트 변경 |
 | 2026-12-24 | 공지사항을 카드 뉴스처럼 바꾸고 최신은 항상 열림, 지난 공지는 접어서 이력 확인 | `web/index.html`, `web/style.css`, `web/app.js`, `tests/test_chat_api.py`, `AGENTS.md`, `docs/superpowers/specs/2026-12-24-background-answer-design.md` | 공지를 카드로 표시, 맨 위 최신 공지는 닫히지 않게 고정하고 지난 공지는 누르면 펼침, 첫 공개(12월 18일) 공지를 이력으로 추가 |
 | 2026-12-24 | 작업 브랜치를 main 에 합치고 배포 | `AGENTS.md` | 현재 상태에 이번 배포 내용을 반영 |
+| 2026-12-29 | 16일차, 17일차, 팀 협업 규칙(Git) 자료를 추가하고 공지사항에 올리기 | `web/index.html` | 세 자료를 개발 DB 와 운영 DB 에 넣고(파일 17개, 청크 415개), 공지사항 맨 위에 새 강의자료 안내를 추가 |
